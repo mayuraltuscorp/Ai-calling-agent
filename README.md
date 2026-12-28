@@ -1,0 +1,63 @@
+# Altus voice agent
+
+An AI assistant that fetches a lead from the CRM, calls them in English or Hindi, understands their
+business problem, answers from approved facts, agrees a follow-up, and updates the lead.
+
+| File | What it does |
+|---|---|
+| `main.py` | The command: fetch, call, update |
+| `crm_fetch.py` | Reads leads from the CRM |
+| `caller.py` | Rings the phone through Plivo; decides who may be called |
+| `conversation.py` | Listening, turn taking and interruptions during the call |
+| `speech.py` | Speech to text and text to speech (Plivo) |
+| `agent.py` | The reasoning: what the caller means and what to say |
+| `rules.py` | Stop requests, and the check against invented prices and promises |
+| `facts.yaml` | Everything the agent may say about the company |
+| `crm_update.py` | Writes the result of the call to the CRM |
+| `config.py` | Settings from `.env` |
+
+## Set up (Windows)
+
+```
+python -m venv venv
+venv\Scripts\pip install -r requirements.txt
+winget install --id Cloudflare.cloudflared
+copy .env.example .env
+```
+
+Then fill in `.env`.
+
+## Use
+
+```
+venv\Scripts\python main.py --chat     talk to the agent by typing; no phone, no cost
+venv\Scripts\python main.py --check    test every service without calling
+venv\Scripts\python main.py            call the number in LIVE_ALLOWED_NUMBERS
+venv\Scripts\python main.py --crm      the same, with the lead from the CRM, and update it afterwards
+venv\Scripts\python crm_fetch.py       check the CRM key and list leads; changes nothing
+venv\Scripts\python -m pytest          run the tests; no internet, phone or CRM is used
+```
+
+Each call is saved in `calls/`. If the CRM could not be updated, send the saved result again with
+`python crm_update.py calls/<file>.json`; the note is never added twice.
+
+## What is written to the CRM
+
+A note with the outcome and summary, the next follow-up, and BANT fields that are still empty. Name, phone,
+product, stage and owner are never changed. A call resolution is set only for outcomes in `CRM_RESOLUTIONS`.
+
+## Safety
+
+- Only numbers in `LIVE_ALLOWED_NUMBERS` can ring, inside calling hours, after typing yes.
+- The call opens by saying that it is an AI and that the call is transcribed.
+- "Don't call me again" ends the call, blocks the number, and is marked on the CRM lead.
+- A price, promise or discount that is not in `facts.yaml` is not spoken; a colleague confirms it instead.
+
+## Limits
+
+- Groq's free plan allows about 100 requests a day and 8,000 tokens a minute for each model, so the agent moves
+  to the next model when one is busy. The last model in the list is clearly weaker.
+- What callers say is sent to Plivo and Groq. Use the free plan with your own phone only, not with customers.
+- Not confirmed by the company yet: BSS turnover range and modules, the PS fee, and batch dates. The agent does
+  not answer these.
+- The Hindi wording needs a review by a native speaker.

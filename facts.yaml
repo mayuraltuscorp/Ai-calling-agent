@@ -1,0 +1,36 @@
+# The only things the agent may say about the company. Checked on the official sites on 2026-12-28.
+# Sources: altuscorp.in, mananvasa.com, businessscaleupshastra.com, productivityshastra.com
+# To teach the agent something new, add a line under "facts". To stop it, move the topic to "not_confirmed".
+facts:
+  company: Altus Corp is a business transformation firm led by CA Manan Vasa. It builds operational systems inside family businesses and growing companies.
+  office: The office is in Goregaon East, Mumbai.
+  consulting: There is private one to one business transformation work, customised to the company. A consultant first needs to understand the situation.
+  send_details: A colleague can send details. Offer to note the request.
+
+  # Business Scale-Up Shastra (BSS): for companies that need systems, team, sales or growth
+  bss_overview: BSS is a 6 month closed cohort of at most 25 founders, led by CA Manan Vasa. A dedicated Implementer works with the business every alternate day until the systems are in place.
+  bss_fees: The BSS fee is 2 lakh 97 thousand rupees plus GST if paid in full. Or 3 instalments of 1 lakh, 6 of 51 thousand, or 12 of 27 thousand, each plus GST.
+  bss_payment: BSS can be paid by card, UPI or net banking. Instalments are collected through a bank e-NACH mandate set up once at enrolment.
+  bss_refund: BSS has no refunds and no money back guarantee. There is a free repeat, at no extra cost, until the founder confirms in writing that the investment is recovered, provided there is no break between batches.
+  bss_time: BSS needs about 6 hours a week on set days and times, and that commitment is firm.
+  bss_missed_session: BSS sessions are recorded, and the Implementer covers a missed one during the week.
+  bss_difference: The main difference of BSS is implementation. A consultant usually hands over a report and leaves; here an Implementer works inside the business and builds the systems with the team.
+  bss_past_participant: In the BSS Cohort Conversation the founder is matched with a past participant from a similar industry and turnover range.
+  bss_apply: Joining BSS is by application. The team schedules a 45 minute Cohort Conversation. There is also a free live orientation to attend first.
+
+  # Productivity Shastra (PS): for founders who are overloaded, with everything depending on them
+  ps_overview: PS is a 6 week program for founders with live workshops, implementation work and guided accountability on alternate days, in small batches.
+  ps_who: PS is for founders, business owners, managing directors and senior professionals who want to stop being the bottleneck in their business.
+  ps_difference: PS is an implementation program, not a motivational seminar. Founders build their tools in live workshops and leave with documented systems and a written plan.
+  ps_guarantee: PS has a recovery guarantee. Someone who implements the system and has not recovered the investment can repeat the program with guidance at no extra cost until they do.
+  ps_apply: Joining PS is through the website or by booking a call. Applications are reviewed, and each cohort has at most 25 founder seats.
+  ps_orientation: The PS orientation is a 3.5 hour session hosted by CA Manan Vasa, on Zoom or in person at Goregaon East, Mumbai.
+
+not_confirmed:
+  - the fee and refund policy of PS (those of BSS are in FACTS and can be told)
+  - dates and timings of the next batch or orientation
+  - the turnover needed to join BSS, and its number of modules or syllabus (the official sites disagree)
+  - discounts or special offers
+  - results, growth or income to expect
+  - names of clients, testimonials and success stories
+  - where we got the caller's number
