@@ -1,0 +1,7 @@
+requests
+plivo
+websockets
+python-dotenv
+fastapi
+uvicorn[standard]
+google-genai
