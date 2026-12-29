@@ -86,6 +86,12 @@ def is_finished(text: str) -> bool:
     return len(text.split()) <= (12 if clear else 7) and not is_question(text) and bool(_FINISHED.search(normalise(text)))
 
 
+def is_thanks(text: str) -> bool:
+    """"Okay, thank you": the usual end of a call once everything is agreed."""
+    return len(text.split()) <= 7 and not is_question(text) and bool(re.search(r"\bthank|धन्यवाद|शुक्रिया|थैंक", text, re.I)) \
+        and not re.search(r"\bbut\b|लेकिन|पर ", text, re.I)
+
+
 _DAYS = [re.compile(p, re.I) for p in (
     r"\bmonday|\bsomvaa?r|सोमवार", r"\btuesday|\bmangalvaa?r|मंगलवार", r"\bwednesday|\bbudhvaa?r|बुधवार",
     r"\bthursday|\bguruvaa?r|गुरुवार", r"\bfriday|\bshukravaa?r|शुक्रवार", r"\bsaturday|\bshanivaa?r|शनिवार",

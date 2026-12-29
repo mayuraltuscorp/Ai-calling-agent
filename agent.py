@@ -157,6 +157,7 @@ TALK = re.compile(r"mitul|rohan|मितुल|रोहन|\b15.?min|15 मि
 MORE = re.compile(r"जानकारी (?:चाह|चाहि)|जानना चाह|विवरण चाह|(?:know|hear|learn) more|more (?:information|details)", re.I)  # an empty question
 SEND = re.compile(r"your e.?mail|e.?mail (?:address|id)|(?:e.?mail|ई.?मेल|मेल).{0,20}(?:पता|बता|भेज)|\bI(?:'ll| will| can) (?:e.?mail|send)|\bwill (?:e.?mail|send) you"
                   r"|भेज (?:सक|दू|दूँ)", re.I)  # only the system asks for the address, and only the team sends
+BOOKED = re.compile(r"\bbook|बुक|\bslot|स्लॉट", re.I)  # nothing is booked by this agent
 PROGRAM = re.compile(r"\b(PS|BSS)\b|shastra|शास्त्र|orientation|ओरिएंटेशन", re.I)
 
 
@@ -321,13 +322,14 @@ class Agent:
             return {"action": "which_day", "say": ""}
         elif self.when and not self.email and rules.spoken_email(text):  # the address after all
             return {"action": "email_heard", "say": ""}
-        elif self.when and rules.only_yes(text) and re.search(r"Anything else|और कुछ", self._last_line()):
+        elif self.when and rules.only_yes(re.sub(r"\[unclear\]|अच्छा", "", text)) and re.search(r"Anything else|और कुछ", self._last_line()):
             return {"action": "email_go", "say": ""}
         elif self.overviewed and rules.asks_the_orientation_date(text):
             return {"action": "dates", "say": ""}
         elif self.overviewed and rules.asks_the_price(text):  # asked in most calls, so it is not left to a model
             return {"action": "continue", "say": self._fees(text), "facts": ["ps_fees", "bss_fees"]}
-        elif self.when and rules.is_finished(text):  # the answer to "Anything else?"
+        elif self.when and (rules.is_finished(text) or rules.is_thanks(text)  # the answer to "Anything else?"
+                            or rules.says_yes(text) and "?" not in self._last_line()):  # "okay" to our last words
             return {"action": "goodbye", "say": ""}
         now = datetime.now(IST)
         system = PROMPT.format(
@@ -622,8 +624,10 @@ class Agent:
             self.offered = True
             say = " ".join(s for s in re.split(r"(?<=[.?!\u0964])\s+", say) if "?" not in s)  # one question at a time
             say += "." if say and say[-1] not in ".!\u0964" else ""
+            say = without(BOOKED, say)
             ask = self._line("offer")
         elif self.asking:
+            say = without(SEND, say)
             say = " ".join(s for s in re.split(r"(?<=[.?!\u0964])\s+", say) if not re.search(r"mail|मेल|\?", s, re.I))
             if plan.get("email") == "no":
                 return self._agent_says(f"{say} {self._email_over('email_skip')}")
@@ -632,7 +636,12 @@ class Agent:
                 return self._agent_says(f"{say} {self._email_over('email_skip')}")
             ask = self._line("email_please") if self.asking == "email" else self._read_back()
             return self._agent_says(f"{say} {ask}", private=self.asking == "confirm")
-        return self._agent_says(f"{say} {ask}".strip() or self._line("repeat"))
+        line = f"{say} {ask}".strip()
+        if self.when and line and not rules.is_question(text) and any(
+                SequenceMatcher(None, line, t["text"]).ratio() > 0.85 for t in self.transcript if t["speaker"] == "agent"):
+            self.ended = True  # everything is agreed and it has nothing new to say
+            return self.line("goodbye")
+        return self._agent_says(line or self._line("repeat"))
 
     # ---- the order of the call: company and challenge, the two orientations, then the talk if they are interested ----
 
@@ -687,6 +696,8 @@ class Agent:
                     "them of it in a few words of your own, and in \"ask\" ask whether it is still so or what has changed. If they are somebody else, do not mention that talk. " + step[8:])
         elif self.company and "business" not in self.notes:
             step += f" Their company is {self.company}, says the CRM: ask what it does, not what it is called."
+        if self.company:
+            step += f" {self.company} is the company, not the person: never address them by it."
         return step
 
     # ---- the email address: understood here, so it never goes to a model provider ----
