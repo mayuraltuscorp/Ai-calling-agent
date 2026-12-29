@@ -21,9 +21,9 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket
 from starlette.websockets import WebSocketDisconnect
 
-from agent import IST, Agent
+from brain.agent import IST, Agent
 from config import DO_NOT_CALL, settings
-from conversation import Conversation
+from phone.conversation import Conversation
 
 log = logging.getLogger(__name__)
 PORT = 8011

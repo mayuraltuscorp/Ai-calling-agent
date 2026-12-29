@@ -3,8 +3,8 @@ from datetime import datetime, timedelta
 
 import pytest
 
-import rules
-from agent import IST, LINES
+from brain import rules
+from brain.agent import IST, LINES
 from conftest import plan
 
 DEV = {"id": "1", "name": "Dev Kumar", "company": "Sharma Textiles", "product": "BSSO"}

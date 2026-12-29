@@ -4,8 +4,8 @@ import json
 import httpx
 import pytest
 
-import caller
-import crm_resolution
+from phone import caller
+from crm import resolution
 from config import Settings, settings
 
 SAFE = {**{name: field.default for name, field in Settings.model_fields.items()},
@@ -19,7 +19,7 @@ SAFE = {**{name: field.default for name, field in Settings.model_fields.items()}
 def safe_settings(monkeypatch, tmp_path):
     for name, value in SAFE.items():
         monkeypatch.setattr(settings, name, value)
-    monkeypatch.setattr(crm_resolution, "WAIT", 0)
+    monkeypatch.setattr(resolution, "WAIT", 0)
     monkeypatch.setattr(caller, "DO_NOT_CALL", tmp_path / "do_not_call.txt")
 
 
@@ -44,7 +44,7 @@ class FakeModel:
 
 @pytest.fixture
 def make_agent():
-    from agent import Agent, Models
+    from brain.agent import Agent, Models
 
     def make(*answers, lead=None):
         fake = FakeModel(*(answers or (plan(),)))

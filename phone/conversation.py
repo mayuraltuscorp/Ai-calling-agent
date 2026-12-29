@@ -12,9 +12,9 @@ import time
 from array import array
 from collections import deque
 
-import rules
-from agent import Agent, ModelError
-from speech import RATE, SpeechError, pcm_to_ulaw, ulaw_to_pcm
+from brain import rules
+from brain.agent import Agent, ModelError
+from phone.speech import RATE, SpeechError, pcm_to_ulaw, ulaw_to_pcm
 
 log = logging.getLogger(__name__)
 

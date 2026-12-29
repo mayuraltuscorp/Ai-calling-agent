@@ -10,13 +10,13 @@ import pytest
 import websockets
 from fastapi.testclient import TestClient
 
-import caller
-from agent import IST
-from caller import NotCalled, PhoneCall, Plivo, why_not
+from phone import caller
+from brain.agent import IST
+from phone.caller import NotCalled, PhoneCall, Plivo, why_not
 from config import normalise_phone, settings
 from conftest import plan
-from conversation import FRAME_BYTES, UNFINISHED, Conversation, Listener, Piece, chunks, sentences
-from speech import Ears, Speech, SpeechError, pcm_to_ulaw, ulaw_to_pcm
+from phone.conversation import FRAME_BYTES, UNFINISHED, Conversation, Listener, Piece, chunks, sentences
+from phone.speech import Ears, Speech, SpeechError, pcm_to_ulaw, ulaw_to_pcm
 
 ME = "+919000000001"
 LOUD = array("h", [int(8000 * math.sin(i / 3)) for i in range(FRAME_BYTES // 2)]).tobytes()
@@ -303,7 +303,7 @@ def test_the_words_before_a_quick_answer_are_not_an_interruption(make_agent):
 
 
 def test_a_quiet_voice_in_the_room_does_not_keep_the_caller_talking():
-    from conversation import FRAME_BYTES, Listener
+    from phone.conversation import FRAME_BYTES, Listener
     import array
 
     def tone(level, frames):
@@ -318,7 +318,7 @@ def test_a_quiet_voice_in_the_room_does_not_keep_the_caller_talking():
 
 
 def test_words_said_softly_after_a_loud_hello_are_passed_on():
-    from conversation import FRAME_BYTES, Listener
+    from phone.conversation import FRAME_BYTES, Listener
     import array
 
     def tone(level, frames):
@@ -330,7 +330,7 @@ def test_words_said_softly_after_a_loud_hello_are_passed_on():
 
 
 def test_silence_is_added_when_the_service_keeps_waiting():
-    from conversation import FRAME_BYTES, Conversation
+    from phone.conversation import FRAME_BYTES, Conversation
 
     class Ears:
         waiting, got = True, []

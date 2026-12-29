@@ -14,7 +14,7 @@ from difflib import SequenceMatcher
 import httpx
 import yaml
 
-import rules
+from brain import rules
 from config import ROOT, settings
 
 log = logging.getLogger(__name__)

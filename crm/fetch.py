@@ -1,6 +1,6 @@
 """Reads leads from the company CRM (Marketplace Leads API) and decides who is called next. Changes nothing.
 
-    python crm_fetch.py      check the API key and list the newest leads and the resolutions in use
+    python -m crm.fetch      check the API key and list the newest leads and the resolutions in use
 
 Order: fresh leads first, newest at the top. Then leads whose follow-up is due, the longest waiting first.
 Everyone else has been handled or has a follow-up later, and is not called.
@@ -13,7 +13,7 @@ from urllib.parse import quote
 import httpx
 
 from config import normalise_phone, settings
-from crm_resolution import STOP_NAME
+from crm.resolution import STOP_NAME
 
 PAGE = 100  # the API's maximum
 DO_NOT_CALL = "DO NOT CALL"

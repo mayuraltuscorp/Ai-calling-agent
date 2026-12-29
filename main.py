@@ -25,13 +25,13 @@ from types import SimpleNamespace
 
 import httpx
 
-from agent import IST, Agent, ModelError, Models
-from caller import NotCalled, PhoneCall, Plivo, block_number, blocked_numbers, public_address, server, tunnel_program, why_not
+from brain.agent import IST, Agent, ModelError, Models
+from phone.caller import NotCalled, PhoneCall, Plivo, block_number, blocked_numbers, public_address, server, tunnel_program, why_not
 from config import CALLS, normalise_phone, settings
-from conversation import sentences
-from crm_fetch import MAX_TRIES, CRM, CRMError, moment
-from crm_update import save_call
-from speech import Speech, SpeechError
+from phone.conversation import sentences
+from crm.fetch import MAX_TRIES, CRM, CRMError, moment
+from crm.update import save_call
+from phone.speech import Speech, SpeechError
 
 
 def chat(crm: CRM | None = None, lead: dict | None = None) -> None:
@@ -187,7 +187,7 @@ def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall, sta
             if not result["resolution"]:
                 print("Activity resolution not set:", result["resolution_reason"])
         except (CRMError, ValueError) as error:
-            print(f"CRM NOT updated: {error}\nTry again with: python crm_update.py {file.relative_to(CALLS.parent)}")
+            print(f"CRM NOT updated: {error}\nTry again with: python -m crm.update {file.relative_to(CALLS.parent)}")
 
 
 def main() -> int:

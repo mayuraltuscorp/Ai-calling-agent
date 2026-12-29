@@ -6,7 +6,7 @@ A name that is not in that list is never used. If nothing fits, the resolution i
 import re
 import time
 
-from agent import ModelError, Models, readable, redact
+from brain.agent import ModelError, Models, readable, redact
 from config import settings
 
 TRIES, WAIT = 5, 12  # nobody is on the line any more, so it can wait for a model to be free

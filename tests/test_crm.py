@@ -4,12 +4,12 @@ import json
 import httpx
 import pytest
 
-import crm_resolution
-from agent import Models
+from crm import resolution
+from brain.agent import Models
 from config import settings
 from conftest import FakeModel
-from crm_fetch import CRM, CRMError
-from crm_update import save_call as save
+from crm.fetch import CRM, CRMError
+from crm.update import save_call as save
 
 LEAD = {"id": "aa-1", "first_name": "Rahul", "last_name": "Sharma", "phone": "9000000001", "custom_data": {"city": "Mumbai"},
         "product": {"code": "BSSO", "name": "Business Scaleup Shastra Orientation"}, "stage": {"name": "Post BSSO"}}
@@ -127,38 +127,38 @@ def test_a_resolution_the_crm_does_not_have_is_never_set(answer):
 
 def test_silence_is_never_a_refusal():
     result = {**RESULT, "outcome": "no_answer", "transcript": [{"speaker": "agent", "text": "Hello"}]}
-    assert crm_resolution.choose(result, models("Not Interested"))[0] == "Not Answered"
-    assert crm_resolution.choose(result, models("Not Answered"))[0] == "Not Answered"
+    assert resolution.choose(result, models("Not Interested"))[0] == "Not Answered"
+    assert resolution.choose(result, models("Not Answered"))[0] == "Not Answered"
     hello = {**RESULT, "outcome": "incomplete", "transcript": [{"speaker": "caller", "text": "hello?"}]}
-    assert crm_resolution.choose(hello, models("Not Interested"))[0] is None
+    assert resolution.choose(hello, models("Not Interested"))[0] is None
 
 
 def test_do_not_call_needs_a_real_request():
-    assert crm_resolution.choose(RESULT, models("Do Not Call"))[0] == "Interested"
-    assert crm_resolution.choose({**RESULT, "outcome": "completed"}, models("Do Not Call"))[0] is None
-    assert crm_resolution.choose({**RESULT, "outcome": "opt_out"}, models("Do Not Call"))[0] == "Do Not Call"
+    assert resolution.choose(RESULT, models("Do Not Call"))[0] == "Interested"
+    assert resolution.choose({**RESULT, "outcome": "completed"}, models("Do Not Call"))[0] is None
+    assert resolution.choose({**RESULT, "outcome": "opt_out"}, models("Do Not Call"))[0] == "Do Not Call"
 
 
 def test_scheduled_needs_an_agreed_day(monkeypatch):
     monkeypatch.setattr(settings, "crm_resolutions", "Scheduled, Call Back")
-    assert crm_resolution.choose(RESULT, models("Scheduled"))[0] == "Scheduled"
-    assert crm_resolution.choose({**RESULT, "follow_up_at": None}, models("Scheduled"))[0] is None
+    assert resolution.choose(RESULT, models("Scheduled"))[0] == "Scheduled"
+    assert resolution.choose({**RESULT, "follow_up_at": None}, models("Scheduled"))[0] is None
 
 
 def test_the_weak_model_never_decides():
     fake = FakeModel(429)
-    assert crm_resolution.choose({**RESULT, "outcome": "completed"}, Models(httpx.MockTransport(fake)))[0] is None
+    assert resolution.choose({**RESULT, "outcome": "completed"}, Models(httpx.MockTransport(fake)))[0] is None
     assert {request["model"] for request in fake.seen} == {"first"}
 
 
 def test_no_resolution_without_the_list(monkeypatch):
     monkeypatch.setattr(settings, "crm_resolutions", "")
-    assert crm_resolution.choose(RESULT, models()) == (None, "CRM_RESOLUTIONS is empty in .env")
+    assert resolution.choose(RESULT, models()) == (None, "CRM_RESOLUTIONS is empty in .env")
 
 
 def test_the_resolution_request_hides_phone_numbers():
     fake = FakeModel({"resolution": "call back", "reason": "x"})
-    assert crm_resolution.choose(RESULT, Models(httpx.MockTransport(fake)))[0] == "Call Back"
+    assert resolution.choose(RESULT, Models(httpx.MockTransport(fake)))[0] == "Call Back"
     assert "98765" not in str(fake.seen) and "Not Answered" in str(fake.seen)
 
 
@@ -211,7 +211,7 @@ def test_errors_never_show_the_key(monkeypatch):
 def test_clear_outcomes_need_no_model(monkeypatch, outcome, name):
     monkeypatch.setattr(settings, "crm_resolutions", "Scheduled, Call Back, Ringing, DND, Junk Lead")
     busy = Models(httpx.MockTransport(FakeModel(429)))
-    assert crm_resolution.choose({**RESULT, "outcome": outcome}, busy)[0] == name
+    assert resolution.choose({**RESULT, "outcome": outcome}, busy)[0] == name
 
 
 def test_the_crm_flow_by_typing(monkeypatch, tmp_path, capsys):
@@ -228,7 +228,7 @@ def test_the_crm_flow_by_typing(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr("builtins.input", lambda *a: next(typed))
     monkeypatch.setattr(main, "CRM", lambda: connect(server))
     monkeypatch.setattr(main, "CALLS", tmp_path)
-    monkeypatch.setattr("agent.Models", lambda: Models(httpx.MockTransport(model)))
+    monkeypatch.setattr("brain.agent.Models", lambda: Models(httpx.MockTransport(model)))
     monkeypatch.setattr(settings, "crm_is_test", True)
     monkeypatch.setattr(settings, "gemini_api_key", "G")
     monkeypatch.setattr("sys.stdout.reconfigure", lambda **k: None, raising=False)
@@ -243,8 +243,8 @@ def test_a_broken_off_call_never_makes_a_junk_lead(monkeypatch):
     monkeypatch.setattr(settings, "crm_resolutions", "Scheduled, Call Back, Ringing, DND, Junk Lead")
     talk = {**RESULT, "outcome": "incomplete", "follow_up_at": None,
             "transcript": [{"speaker": "caller", "text": "my business is a medical store"}]}
-    assert crm_resolution.choose(talk, models("Junk Lead"))[0] is None
-    assert crm_resolution.choose(talk, models("Call Back"))[0] == "Call Back"
+    assert resolution.choose(talk, models("Junk Lead"))[0] is None
+    assert resolution.choose(talk, models("Call Back"))[0] == "Call Back"
 
 
 OURS = ("AI voice agent call: Wants to talk to the team. Interest: hot. Business: Pharmaceuticals. Problem: Moving goods from one place "
@@ -265,7 +265,7 @@ def test_the_last_call_is_remembered_from_our_own_notes_only():
 
 def test_nobody_answered_is_tried_again_three_times():
     from datetime import datetime
-    from agent import IST
+    from brain.agent import IST
     from main import try_again
     missed = "AI voice agent call: Not answered. Interest: cold. [ref call-3]"
     crm = connect(FakeCRM([lead("a", 1, notes=[missed, missed])]))
@@ -287,4 +287,4 @@ def test_nobody_answered_is_tried_again_three_times():
 def test_a_second_try_is_not_an_agreed_meeting(monkeypatch):
     monkeypatch.setattr(settings, "crm_resolutions", "Scheduled, Call Back, Ringing, DND, Junk Lead")
     missed = {**RESULT, "outcome": "no_answer", "transcript": [], "retry": "Try again on 30 Dec at 11:00."}
-    assert crm_resolution.choose(missed, models("Scheduled"))[0] == "Ringing"
+    assert resolution.choose(missed, models("Scheduled"))[0] == "Ringing"

@@ -5,8 +5,8 @@ from datetime import date, datetime, timedelta
 import httpx
 import pytest
 
-import rules
-from agent import FACTS, IST, Models
+from brain import rules
+from brain.agent import FACTS, IST, Models
 from conftest import plan
 
 STOP = ["Don't call me again", "you people never call me again", "tell your staff do not call me", "please stop calling", "remove my number", "take me off your list", "no more calls",
@@ -284,7 +284,7 @@ def test_a_model_that_is_busy_for_a_moment_is_waited_for(monkeypatch):
     def sleep(seconds):
         waited.append(seconds)
         models.resting["first"] = 0
-    monkeypatch.setattr("agent.time.sleep", sleep)
+    monkeypatch.setattr("brain.agent.time.sleep", sleep)
     assert models.ask("", [])["say"] == "Hello." and 1 < waited[0] <= 2
 
 
@@ -466,7 +466,7 @@ def test_a_missing_full_stop_before_an_english_question():
 
 
 def test_the_orientation_date_comes_from_the_facts(make_agent, monkeypatch):
-    import agent as module
+    from brain import agent as module
     monkeypatch.setattr(module, "NEXT", {"bss_": datetime(2027, 1, 8, 16, 30, tzinfo=IST)})
     agent = make_agent()
     agent.overviewed, agent.program, agent.hindi = True, "ps_", True

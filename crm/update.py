@@ -1,17 +1,17 @@
 """Writes the result of a finished call to the lead in the company CRM.
 
-    python crm_update.py calls/2026-12-28-185012.json      send a saved result again
+    python -m crm.update calls/2026-12-28-185012.json      send a saved result again
 
-It sets the activity resolution (chosen in crm_resolution.py) and the next follow-up, and adds a note. A confirmed email
+It sets the activity resolution (chosen in crm/resolution.py) and the next follow-up, and adds a note. A confirmed email
 address is filled in only if the lead has none. It never changes a name, phone, product, stage, owner or BANT status; what was learned for BANT is in the note.
 """
 import json
 import sys
 from pathlib import Path
 
-from agent import Models
-from crm_fetch import CRM, DO_NOT_CALL, CRMError, path
-from crm_resolution import choose
+from brain.agent import Models
+from crm.fetch import CRM, DO_NOT_CALL, CRMError, path
+from crm.resolution import choose
 
 MAX_NOTE = 2000
 OUTCOMES = {"meeting": "Wants to talk to the team", "callback": "Asked to be called later",

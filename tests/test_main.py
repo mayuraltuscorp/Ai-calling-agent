@@ -6,8 +6,8 @@ import httpx
 import pytest
 
 import main
-from caller import blocked_numbers
-from crm_fetch import CRM
+from phone.caller import blocked_numbers
+from crm.fetch import CRM
 from test_call import ME, FakeSpeech
 from test_crm import FakeCRM, models
 
@@ -70,4 +70,4 @@ def test_stand_in_needs_the_dummy_crm(monkeypatch, capsys):
 
 def test_the_result_is_kept_when_the_crm_fails(run, capsys):
     code, _, saved = run("yes", "don't call me again", CRM(httpx.MockTransport(FakeCRM(error=500))))
-    assert code == 0 and saved and "python crm_update.py" in capsys.readouterr().out
+    assert code == 0 and saved and "python -m crm.update" in capsys.readouterr().out
