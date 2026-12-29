@@ -1,8 +1,12 @@
-"""Reads leads from the company CRM (Marketplace Leads API). Changes nothing.
+"""Reads leads from the company CRM (Marketplace Leads API) and decides who is called next. Changes nothing.
 
-    python crm_fetch.py      check the API key and list the leads it can read
+    python crm_fetch.py      check the API key and list the newest leads and the resolutions in use
+
+Order: fresh leads first, newest at the top. Then leads whose follow-up is due, the longest waiting first.
+Everyone else has been handled or has a follow-up later, and is not called.
 """
 import re
+from datetime import datetime, timezone
 from urllib.parse import quote
 
 import httpx
@@ -11,6 +15,7 @@ from config import normalise_phone, settings
 
 PAGE = 100  # the API's maximum
 DO_NOT_CALL = "DO NOT CALL"
+CALL_MARK = "[ref call-"  # in every note this agent writes
 
 
 class CRMError(Exception):
@@ -56,16 +61,58 @@ class CRM:
         return to_lead(self.ask("GET", path(lead_id))["lead"])
 
     def notes(self, lead_id: str) -> list[str]:
-        return [item.get("note") or "" for item in self.ask("GET", f"{path(lead_id)}/notes").get("activities") or []]
+        return [item.get("note") or "" for item in self.activities(lead_id)]
 
-    def lead_for(self, phone: str) -> dict:
-        """The one lead with this phone number, unless they asked not to be called."""
-        mine = [lead for lead in self.leads() if normalise_phone(lead["phone"]) == phone]
-        if len(mine) != 1:
-            raise CRMError(f"{len(mine)} CRM leads have the number ending {phone[-4:]}; exactly one is needed")
-        if any(note.startswith(DO_NOT_CALL) for note in self.notes(mine[0]["id"])):
+    def activities(self, lead_id: str) -> list[dict]:
+        return self.ask("GET", f"{path(lead_id)}/notes").get("activities") or []
+
+    def standing(self, lead: dict) -> str:
+        """"fresh", "due", "later", "handled" or "blocked". Needs a lead from lead(), which has the resolution."""
+        activities = self.activities(lead["id"])
+        if any((item.get("note") or "").startswith(DO_NOT_CALL) for item in activities):
+            return "blocked"
+        our_calls = [moment(item.get("created_at")) for item in activities if CALL_MARK in (item.get("note") or "")]
+        if lead["next_follow_up_at"]:
+            follow_up = moment(lead["next_follow_up_at"])
+            if follow_up > datetime.now(timezone.utc):
+                return "later"
+            return "handled" if our_calls and max(our_calls) >= follow_up else "due"
+        return "handled" if lead["resolution"] or our_calls else "fresh"
+
+    def next_lead(self, phones: list[str] | None) -> dict:
+        """Who to call now. phones limits the choice to these numbers; None allows every lead."""
+        due = []
+        for listed in self.newest_first():
+            phone = normalise_phone(listed["phone"])
+            if not phone or (phones is not None and phone not in phones):
+                continue
+            lead = self.lead(listed["id"])
+            standing = self.standing(lead)
+            if standing == "fresh":
+                return {**lead, "standing": standing}
+            if standing == "due":
+                due.append(lead)
+        if not due:
+            raise CRMError("no lead that may be called is fresh or due for a follow-up")
+        return {**min(due, key=lambda lead: moment(lead["next_follow_up_at"])), "standing": "due"}
+
+    def chosen_lead(self, lead_id: str) -> dict:
+        lead = self.lead(lead_id)
+        standing = self.standing(lead)
+        if standing == "blocked":
             raise CRMError("this lead asked not to be called again")
-        return self.lead(mine[0]["id"])
+        return {**lead, "standing": standing}
+
+    def newest_first(self) -> list[dict]:
+        return sorted(self.leads(), key=lambda lead: moment(lead["created_at"]), reverse=True)
+
+
+def moment(raw: str | None) -> datetime:
+    try:
+        when = datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
 def path(lead_id: str) -> str:
@@ -77,7 +124,8 @@ def to_lead(raw: dict) -> dict:
     return {"id": raw["id"], "name": " ".join(filter(None, (raw.get("first_name"), raw.get("last_name")))),
             "phone": raw.get("phone"), "product": product.get("name") or product.get("code"),
             "stage": stage.get("name") if isinstance(stage, dict) else stage,  # a list gives an object
-            "resolution": raw.get("resolution"), "custom_data": raw.get("custom_data") or {}}
+            "resolution": raw.get("resolution"), "next_follow_up_at": raw.get("next_follow_up_at"),
+            "created_at": raw.get("created_at"), "custom_data": raw.get("custom_data") or {}}
 
 
 def main() -> int:
@@ -87,14 +135,22 @@ def main() -> int:
         print("Key works. It may:", ", ".join(config.get("capabilities") or ["(nothing listed)"]))
         for service in config.get("services") or []:
             print(f"  service {service['id']}: read={service.get('read')} write={service.get('write')}")
-        leads = crm.leads()
+        leads = crm.newest_first()
+        print(f"{len(leads)} leads. The newest 20:")
+        seen = set()
+        for listed in leads[:20]:
+            lead = crm.lead(listed["id"])
+            seen.add(lead["resolution"])
+            digits = re.sub(r"\D", "", lead["phone"] or "")
+            print(f"  {crm.standing(lead):<8} {lead['name'] or '(no name)'}, phone ending {digits[-4:] or 'none'}, "
+                  f"{lead['product']}, {lead['stage']}, resolution {lead['resolution'] or 'none'}, id {lead['id']}")
     except CRMError as error:
         print(f"NOT WORKING: {error}")
         return 1
-    print(f"{len(leads)} leads. The first 20:")
-    for lead in leads[:20]:
-        digits = re.sub(r"\D", "", lead["phone"] or "")
-        print(f"  {lead['name'] or '(no name)'}, phone ending {digits[-4:] or 'none'}, {lead['product']}, {lead['stage']}")
+    print("Resolutions on these leads:", ", ".join(sorted(seen - {None, ""})) or "none")
+    unknown = seen - {None, ""} - set(settings.resolutions)
+    if unknown:
+        print("Not in CRM_RESOLUTIONS in .env:", ", ".join(sorted(unknown)))
     return 0
 
 

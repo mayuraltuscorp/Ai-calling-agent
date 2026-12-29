@@ -42,6 +42,8 @@ THEN SPEAK
 - "ask" is one short question that moves the conversation forward, or "" when none is needed.
 - Put a question only in "ask", never in "say". Never ask what they already told you. Never repeat an earlier question. If they answered an open question only with
   "yes" or "ok", make it easier: offer two or three concrete examples to choose from.
+- If they ask why you called: Altus Corp helps business owners save time and build systems, and you wanted to know whether
+  that is useful to them. Never give something they told you during this call as the reason for calling.
 - If they ask who you are, or whether you are a machine, say honestly that you are an AI assistant.
 
 GOAL
@@ -51,6 +53,8 @@ GOAL
    Work for one company only, or ownership changes: consulting.
 3. Then offer a conversation with a colleague and agree a day and time. For a doubt or objection, answer it once,
    honestly. Do not push after a clear no.
+   If they ask for the next step, answer it from the "apply" fact of the program you suggested (ps_apply or bss_apply;
+   the 45 minute conversation is only for BSS), then ask which day and time suits them for a call with a colleague.
 
 TRUTH
 - About Altus Corp, its programs, prices or people, use only FACTS. List the ids you used in "facts".
@@ -66,6 +70,8 @@ LANGUAGE
 - Use the language of the caller's latest full sentence. "yes", "haan" or "ok" alone does not change the language.
 - English: simple spoken Indian English. Hindi: everyday spoken Hindi with common English business words, Hindi words
   in Devanagari and English words in English letters, polite "आप". You speak as a woman (करती हूँ).
+- You do not know whether the caller is a man or a woman. Use the general polite form (आप चाहेंगे, आप कर रहे हैं), and the
+  feminine form for the caller only if they use it for themselves (मैं चाहती हूँ).
 
 Reply with only this JSON:
 {{"meaning": "what the caller means and wants now, in one line",
@@ -118,6 +124,10 @@ def redact(text: str) -> str:
     return re.sub(r"\+?\d[\d\s-]{8,}\d", "[number]", re.sub(r"\S+@\S+", "[email]", text))
 
 
+def is_plan(answer: dict) -> bool:
+    return answer.get("action") in ACTIONS and isinstance(answer.get("say"), str)
+
+
 class Models:
     """Asks the first model that is available. Each one has its own quota on Groq's free plan."""
 
@@ -128,9 +138,9 @@ class Models:
         self.client = httpx.Client(base_url=settings.llm_base_url.rstrip("/") + "/", timeout=6, transport=transport,
                                    headers={"Authorization": f"Bearer {settings.llm_api_key}"})
 
-    def ask(self, system: str, messages: list[dict]) -> dict:
+    def ask(self, system: str, messages: list[dict], valid=is_plan, names: list[str] | None = None) -> dict:
         problems = []
-        for name in self.names:
+        for name in names or self.names:
             if self.resting.get(name, 0) > time.monotonic():
                 continue
             body = {"model": name, "temperature": 0.3, "response_format": {"type": "json_object"},
@@ -146,7 +156,7 @@ class Models:
                     self.resting[name] = time.monotonic() + (float(wait) if wait.replace(".", "", 1).isdigit() else 60)
                 response.raise_for_status()
                 answer = json.loads(response.json()["choices"][0]["message"]["content"])
-                if not isinstance(answer, dict) or answer.get("action") not in ACTIONS or not isinstance(answer.get("say"), str):
+                if not isinstance(answer, dict) or not valid(answer):
                     raise ValueError("reply in the wrong shape")
                 self.last = name
                 return answer
@@ -297,7 +307,8 @@ class Agent:
     def _safe(self, line, kind: str, facts: list[str], spoken_time: str) -> str:
         """The model's line without any sentence that claims something the facts do not say."""
         line = re.sub(r"\s+", " ", line).strip() if isinstance(line, str) else ""
-        caller = " ".join(t["text"] for t in self.transcript if t["speaker"] == "caller") + " " + spoken_time
+        caller = " ".join(t["text"] for t in self.transcript if t["speaker"] == "caller")
+        caller += f" {spoken_time} {LINES['opening'][0]}"  # numbers in the approved opening may be repeated
         kept, dropped = [], False
         for sentence in re.split(r"(?<=[.?!\u0964])\s+", line):
             problem = rules.unsupported(sentence, self._facts_about(sentence, facts), caller)

@@ -5,19 +5,21 @@ import httpx
 import pytest
 
 import caller
+import crm_resolution
 from config import Settings, settings
 
 SAFE = {**{name: field.default for name, field in Settings.model_fields.items()},
         "plivo_auth_id": "ID", "plivo_auth_token": "TOKEN", "plivo_from_number": "+910000000000",
         "live_calls_enabled": True, "live_calls_approved_by": "Tester", "live_allowed_numbers": "9000000001",
         "call_window_start": 0, "call_window_end": 24, "llm_model": "first,second", "crm_api_key": "k",
-        "crm_service": "qualified_leads", "public_base_url": "https://test.example"}
+        "crm_service": "qualified_leads", "crm_resolutions": "Interested, Call Back, Not Interested, Do Not Call, Not Answered", "public_base_url": "https://test.example"}
 
 
 @pytest.fixture(autouse=True)
 def safe_settings(monkeypatch, tmp_path):
     for name, value in SAFE.items():
         monkeypatch.setattr(settings, name, value)
+    monkeypatch.setattr(crm_resolution, "WAIT", 0)
     monkeypatch.setattr(caller, "DO_NOT_CALL", tmp_path / "do_not_call.txt")
 
 

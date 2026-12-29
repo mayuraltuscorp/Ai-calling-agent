@@ -3,7 +3,10 @@
     python main.py --chat     talk to the agent by typing; no phone, no cost
     python main.py --check    test every service without calling
     python main.py            call your own phone
-    python main.py --crm      fetch your lead from the CRM, call, then update the lead
+    python main.py --crm      call the next CRM lead (fresh first), then update that lead
+
+With --crm: --lead ID picks a lead yourself. --stand-in rings your own phone in place of the lead,
+to practise with the dummy CRM; it needs CRM_IS_TEST=true in .env.
 
 Add --to NUMBER when LIVE_ALLOWED_NUMBERS holds more than one number.
 """
@@ -18,7 +21,7 @@ from datetime import datetime
 import httpx
 
 from agent import IST, Agent, ModelError, Models
-from caller import NotCalled, PhoneCall, Plivo, block_number, public_address, server, tunnel_program, why_not
+from caller import NotCalled, PhoneCall, Plivo, block_number, blocked_numbers, public_address, server, tunnel_program, why_not
 from config import CALLS, normalise_phone, settings
 from conversation import sentences
 from crm_fetch import CRM, CRMError
@@ -81,7 +84,7 @@ def report(result: dict) -> str:
     return "\n".join(lines)
 
 
-async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool) -> int:
+async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool, stand_in: bool = False) -> int:
     speech, plivo = Speech(), Plivo()
     agent = Agent(lead)
     phone_call = PhoneCall(agent, speech, plivo)
@@ -97,7 +100,8 @@ async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool)
                     return 1
                 print(f"\nThis will ring the phone ending {phone[-4:]} and use Plivo credit.")
                 if crm:
-                    print("Afterwards a note, a follow-up and any new BANT details are saved on your lead in the CRM.")
+                    print(f"Afterwards the CRM lead {lead['name'] or lead['id']} is updated: activity resolution, "
+                          "follow-up and a note.")
                 agreed = await asyncio.to_thread(
                     input, "Is it your own phone, and do you agree to an AI call that is transcribed? Type yes: ")
                 if agreed.strip().lower() != "yes":
@@ -120,13 +124,13 @@ async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool)
     finally:
         await speech.close()
         await plivo.client.aclose()
-    finish(phone, crm, agent, phone_call)
+    finish(phone, crm, agent, phone_call, stand_in)
     return 0
 
 
-def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall) -> None:
+def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall, stand_in: bool) -> None:
     """Keep the result on this computer first, then update the CRM."""
-    if agent.outcome in ("opt_out", "wrong_number"):
+    if agent.outcome in ("opt_out", "wrong_number") and not stand_in:  # then the lead is blocked, not your phone
         block_number(phone)
     now = datetime.now(IST)
     result = {"call_id": f"call-{now:%Y%m%d-%H%M%S}", "called_at": now.isoformat(timespec="seconds"),
@@ -137,7 +141,9 @@ def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall) -> 
     print(f"\n{report(result)}\n\nSaved to {file}")
     if crm:
         try:
-            print("CRM updated:", ", ".join(save_call(crm, result)) or "nothing new")
+            print("CRM updated:", ", ".join(save_call(crm, result, agent.models)) or "nothing new")
+            if not result["resolution"]:
+                print("Activity resolution not set:", result["resolution_reason"])
         except (CRMError, ValueError) as error:
             print(f"CRM NOT updated: {error}\nTry again with: python crm_update.py {file.relative_to(CALLS.parent)}")
 
@@ -147,6 +153,8 @@ def main() -> int:
     parser.add_argument("--chat", action="store_true")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--crm", action="store_true")
+    parser.add_argument("--lead", metavar="ID")
+    parser.add_argument("--stand-in", action="store_true")
     parser.add_argument("--to", metavar="NUMBER")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
@@ -155,21 +163,31 @@ def main() -> int:
     if args.chat:
         chat()
         return 0
+    if (args.lead or args.stand_in) and not args.crm:
+        parser.error("--lead and --stand-in need --crm")
+    if args.stand_in and not settings.crm_is_test:
+        print("--stand-in writes your practice call onto a lead. Set CRM_IS_TEST=true in .env, only for the dummy CRM.")
+        return 1
     allowed = settings.allowed_numbers
-    if not args.to and len(allowed) != 1:
+    if not args.to and len(allowed) != 1 and (args.stand_in or not args.crm):
         print("Put your mobile number in LIVE_ALLOWED_NUMBERS in .env, or choose one of several with --to NUMBER")
         return 1
-    phone = normalise_phone(args.to) if args.to else allowed[0]
+    phone = normalise_phone(args.to) if args.to else allowed[0] if allowed else None
     crm = lead = None
     if args.crm:
         try:
             crm = CRM()
-            lead = crm.lead_for(phone)
-            print(f"CRM        ok: found your lead, product {lead['product']}, stage {lead['stage']}")
+            blocked = blocked_numbers()
+            callable_numbers = None if args.stand_in else [n for n in ([phone] if args.to else allowed) if n not in blocked]
+            lead = crm.chosen_lead(args.lead) if args.lead else crm.next_lead(callable_numbers)
+            if not args.stand_in:
+                phone = normalise_phone(lead["phone"])
+            print(f"CRM        ok: next is {lead['name'] or lead['id']} ({lead['standing']}), product {lead['product']}, "
+                  f"stage {lead['stage']}")
         except CRMError as error:
             print(f"CRM        NOT READY: {error}")
             return 1
-    return asyncio.run(call(phone, crm, lead, args.check))
+    return asyncio.run(call(phone, crm, lead, args.check, args.stand_in))
 
 
 if __name__ == "__main__":

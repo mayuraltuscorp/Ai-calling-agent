@@ -6,13 +6,14 @@ business problem, answers from approved facts, agrees a follow-up, and updates t
 | File | What it does |
 |---|---|
 | `main.py` | The command: fetch, call, update |
-| `crm_fetch.py` | Reads leads from the CRM |
+| `crm_fetch.py` | Reads leads from the CRM and decides who is next |
 | `caller.py` | Rings the phone through Plivo; decides who may be called |
 | `conversation.py` | Listening, turn taking and interruptions during the call |
 | `speech.py` | Speech to text and text to speech (Plivo) |
 | `agent.py` | The reasoning: what the caller means and what to say |
 | `rules.py` | Stop requests, and the check against invented prices and promises |
 | `facts.yaml` | Everything the agent may say about the company |
+| `crm_resolution.py` | Understands the call summary and picks the activity resolution |
 | `crm_update.py` | Writes the result of the call to the CRM |
 | `config.py` | Settings from `.env` |
 
@@ -33,18 +34,32 @@ Then fill in `.env`.
 venv\Scripts\python main.py --chat     talk to the agent by typing; no phone, no cost
 venv\Scripts\python main.py --check    test every service without calling
 venv\Scripts\python main.py            call the number in LIVE_ALLOWED_NUMBERS
-venv\Scripts\python main.py --crm      the same, with the lead from the CRM, and update it afterwards
-venv\Scripts\python crm_fetch.py       check the CRM key and list leads; changes nothing
+venv\Scripts\python main.py --crm      call the next CRM lead and update it afterwards
+venv\Scripts\python crm_fetch.py       check the CRM key, list leads and the resolutions in use; changes nothing
 venv\Scripts\python -m pytest          run the tests; no internet, phone or CRM is used
 ```
 
 Each call is saved in `calls/`. If the CRM could not be updated, send the saved result again with
 `python crm_update.py calls/<file>.json`; the note is never added twice.
 
+## Which lead is called
+
+Fresh leads first, the newest at the top: no resolution, no follow-up, and not called by the agent before. Then leads
+whose follow-up is due, the longest waiting first. `--lead ID` picks one yourself. Only leads whose number is in
+`LIVE_ALLOWED_NUMBERS` can be called.
+
+To practise with a dummy CRM, set `CRM_IS_TEST=true` and run `main.py --crm --stand-in`. It takes the next lead from
+the CRM but rings your own phone. Set it back to `false` before using the real CRM.
+
 ## What is written to the CRM
 
-A note with the outcome and summary, the next follow-up, and BANT fields that are still empty. Name, phone,
-product, stage and owner are never changed. A call resolution is set only for outcomes in `CRM_RESOLUTIONS`.
+A note with the outcome and summary, the activity resolution and the next follow-up. Name, phone, product, stage,
+owner and BANT status are never changed.
+
+The resolution is chosen by the AI model from the names in `CRM_RESOLUTIONS`, and the reason is added to the note.
+Copy those names from the CRM's dropdown; the API does not list them. If none fits, it is left unchanged. Their
+meanings are in `crm_resolution.py`. Some have side effects in the CRM: "Abandoned" releases the lead to the
+unassigned pool, and so do ten "Call Back" in a row.
 
 ## Safety
 

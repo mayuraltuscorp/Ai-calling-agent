@@ -4,19 +4,32 @@ import json
 import httpx
 import pytest
 
+import crm_resolution
+from agent import Models
 from config import settings
+from conftest import FakeModel
 from crm_fetch import CRM, CRMError
-from crm_update import save_call
+from crm_update import save_call as save
 
 LEAD = {"id": "aa-1", "first_name": "Rahul", "last_name": "Sharma", "phone": "9000000001", "custom_data": {"city": "Mumbai"},
         "product": {"code": "BSSO", "name": "Business Scaleup Shastra Orientation"}, "stage": {"name": "Post BSSO"}}
 RESULT = {"call_id": "call-7", "lead_id": "aa-1", "outcome": "meeting", "interest": "hot", "summary": "Wants systems.",
+          "transcript": [{"speaker": "caller", "text": "call me on 98765 43210"}],
           "follow_up_at": "2026-12-30T16:00:00+05:30", "notes": {"budget": "3 lakh", "problem": "no systems"}}
 
 
+def models(resolution="Interested"):
+    return Models(httpx.MockTransport(FakeModel({"resolution": resolution, "reason": "Wants a meeting."})))
+
+
+def save_call(crm, result, resolution="Interested"):
+    return save(crm, {**result}, models(resolution))
+
+
 class FakeCRM:
-    def __init__(self, leads=(LEAD,), custom=None, error=None):
+    def __init__(self, leads=(LEAD,), custom=None, error=None, refuse_resolution=False):
         self.leads, self.custom, self.error = list(leads), custom or {}, error
+        self.refuse_resolution = refuse_resolution
         self.notes, self.changes, self.seen = [], [], []
 
     def __call__(self, request):
@@ -28,14 +41,21 @@ class FakeCRM:
             page, limit = int(request.url.params["page"]), int(request.url.params["limit"])
             return httpx.Response(200, json={"ok": True, "leads": self.leads[(page - 1) * limit:page * limit]})
         if path.endswith("/notes") and request.method == "GET":
-            return httpx.Response(200, json={"ok": True, "activities": [{"note": n} for n in self.notes] + [{"note": None}]})
+            return httpx.Response(200, json={"ok": True, "activities": [
+                {"note": n, "created_at": "2026-12-28T10:00:00Z"} for n in self.notes_of(path)] + [{"note": None}]})
         if path.endswith("/notes"):
             self.notes.append(json.loads(request.content)["note"])
             return httpx.Response(201, json={"ok": True})
         if request.method == "PATCH":
+            if self.refuse_resolution and "resolution_name" in json.loads(request.content):
+                return httpx.Response(400, json={"ok": False, "error": "Unknown resolution."})
             self.changes.append(json.loads(request.content))
             return httpx.Response(200, json={"ok": True})
-        return httpx.Response(200, json={"ok": True, "lead": {**LEAD, "stage": "Post BSSO", "custom_data": self.custom}})
+        return httpx.Response(200, json={"ok": True, "lead": {
+            **next((x for x in self.leads if path == f"leads/{x['id']}"), LEAD), "stage": "Post BSSO", "custom_data": self.custom}})
+
+    def notes_of(self, path):
+        return self.notes + next((x.get("notes", []) for x in self.leads if path == f"leads/{x['id']}/notes"), [])
 
 
 def connect(server) -> CRM:
@@ -50,45 +70,109 @@ def test_all_pages_are_read():
     assert (leads[0]["name"], leads[0]["stage"]) == ("Rahul Sharma", "Post BSSO")
 
 
-def test_only_the_lead_with_the_called_number_is_used():
-    crm = connect(FakeCRM([LEAD, {**LEAD, "id": "bb-2", "phone": "9111111111"}]))
-    assert crm.lead_for("+919000000001")["id"] == "aa-1"
-    with pytest.raises(CRMError, match="0 CRM leads"):
-        crm.lead_for("+919222222222")
-    with pytest.raises(CRMError, match="2 CRM leads"):
-        connect(FakeCRM([LEAD, {**LEAD, "id": "cc-3"}])).lead_for("+919000000001")
+def lead(name, day, **changes):
+    return {**LEAD, "id": name, "created_at": f"2026-12-{day:02d}T10:00:00.000Z", **changes}
+
+
+DUE = lead("due", 5, resolution="Call Back", next_follow_up_at="2026-12-20T09:00:00.000Z")
+NOT_NOW = [lead("handled", 27, resolution="Not Interested"),
+           lead("later", 26, resolution="Call Back", next_follow_up_at="2099-01-01T09:00:00.000Z"),
+           lead("already called", 25, notes=["AI voice agent call. [ref call-1]"]),
+           lead("stopped", 24, notes=["DO NOT CALL THIS PERSON AGAIN. x [ref call-2]"]),
+           lead("due but called since", 23, next_follow_up_at="2026-12-20T09:00:00Z", notes=["x [ref call-3]"])]
+
+
+def test_fresh_leads_come_first_and_the_newest_of_them():
+    crm = connect(FakeCRM([DUE, *NOT_NOW, lead("old fresh", 1), lead("new fresh", 10)]))
+    chosen = crm.next_lead(None)
+    assert (chosen["id"], chosen["standing"]) == ("new fresh", "fresh")
+
+
+def test_then_the_follow_up_that_waits_longest():
+    earlier = {**DUE, "id": "earlier", "next_follow_up_at": "2026-12-10T09:00:00.000Z"}
+    assert connect(FakeCRM([DUE, *NOT_NOW, earlier])).next_lead(None)["id"] == "earlier"
+
+
+def test_nobody_else_is_called():
+    with pytest.raises(CRMError, match="no lead"):
+        connect(FakeCRM(NOT_NOW)).next_lead(None)
+
+
+def test_only_allowed_numbers_are_chosen():
+    crm = connect(FakeCRM([lead("other", 20, phone="9111111111"), lead("mine", 2)]))
+    assert crm.next_lead(["+919000000001"])["id"] == "mine"
+    with pytest.raises(CRMError):
+        crm.next_lead(["+919222222222"])
 
 
 def test_the_result_is_written_once():
     server = FakeCRM()
     crm = connect(server)
-    assert save_call(crm, RESULT) == ["note", "follow_up_at", "custom_data"]
+    assert save_call(crm, RESULT) == ["follow_up_at", "resolution Interested", "note"]
     save_call(crm, RESULT)
     assert len(server.notes) == 1 and "Wants systems." in server.notes[0] and server.notes[0].endswith("[ref call-7]")
-    assert server.changes[0] == {"follow_up_at": RESULT["follow_up_at"],
-                                 "custom_data": {"bant_b": "3 lakh", "bant_n": "no systems"}}
+    assert "Resolution Interested: Wants a meeting." in server.notes[0]
+    assert server.changes[0] == {"follow_up_at": RESULT["follow_up_at"], "resolution_name": "Interested"}
 
 
-def test_bant_filled_in_by_a_person_is_kept():
-    server = FakeCRM(custom={"bant_b": "5 lakh"})
-    save_call(connect(server), RESULT)
-    assert server.changes[0]["custom_data"] == {"bant_n": "no systems"}
-
-
-def test_a_resolution_is_set_only_when_configured(monkeypatch):
-    monkeypatch.setattr(settings, "crm_resolutions", '{"meeting": "Interested"}')
+@pytest.mark.parametrize("answer", ["Very Interested", "", 7])
+def test_a_resolution_the_crm_does_not_have_is_never_set(answer):
     server = FakeCRM()
-    save_call(connect(server), RESULT)
-    assert server.changes[0]["resolution_name"] == "Interested"
+    save_call(connect(server), RESULT, answer)
+    assert "resolution_name" not in server.changes[0] and server.notes
+
+
+def test_silence_is_never_a_refusal():
+    result = {**RESULT, "outcome": "no_answer", "transcript": [{"speaker": "agent", "text": "Hello"}]}
+    assert crm_resolution.choose(result, models("Not Interested"))[0] is None
+    assert crm_resolution.choose(result, models("Not Answered"))[0] == "Not Answered"
+    hello = {**RESULT, "outcome": "incomplete", "transcript": [{"speaker": "caller", "text": "hello?"}]}
+    assert crm_resolution.choose(hello, models("Not Interested"))[0] is None
+
+
+def test_do_not_call_needs_a_real_request():
+    assert crm_resolution.choose(RESULT, models("Do Not Call"))[0] is None
+    assert crm_resolution.choose({**RESULT, "outcome": "opt_out"}, models("Do Not Call"))[0] == "Do Not Call"
+
+
+def test_scheduled_needs_an_agreed_day(monkeypatch):
+    monkeypatch.setattr(settings, "crm_resolutions", "Scheduled, Call Back")
+    assert crm_resolution.choose(RESULT, models("Scheduled"))[0] == "Scheduled"
+    assert crm_resolution.choose({**RESULT, "follow_up_at": None}, models("Scheduled"))[0] is None
+
+
+def test_the_weak_model_never_decides():
+    fake = FakeModel(429)
+    assert crm_resolution.choose(RESULT, Models(httpx.MockTransport(fake)))[0] is None
+    assert {request["model"] for request in fake.seen} == {"first"}
+
+
+def test_no_resolution_without_the_list(monkeypatch):
+    monkeypatch.setattr(settings, "crm_resolutions", "")
+    assert crm_resolution.choose(RESULT, models()) == (None, "CRM_RESOLUTIONS is empty in .env")
+
+
+def test_the_resolution_request_hides_phone_numbers():
+    fake = FakeModel({"resolution": "call back", "reason": "x"})
+    assert crm_resolution.choose(RESULT, Models(httpx.MockTransport(fake)))[0] == "Call Back"
+    assert "98765" not in str(fake.seen) and "Not Answered" in str(fake.seen)
+
+
+def test_a_refused_resolution_does_not_lose_the_follow_up():
+    server = FakeCRM(refuse_resolution=True)
+    with pytest.raises(CRMError, match="Unknown resolution"):
+        save_call(connect(server), RESULT)
+    assert server.changes == [{"follow_up_at": RESULT["follow_up_at"]}]
+    assert len(server.notes) == 1 and "Resolution Interested" not in server.notes[0]
 
 
 def test_someone_who_said_stop_is_not_called_from_the_crm_again():
     server = FakeCRM()
     crm = connect(server)
-    save_call(crm, {**RESULT, "outcome": "opt_out", "follow_up_at": None, "notes": {}, "summary": "x" * 5000})
+    save_call(crm, {**RESULT, "outcome": "opt_out", "follow_up_at": None, "notes": {}, "summary": "x" * 5000}, "")
     assert server.notes[0].startswith("DO NOT CALL") and len(server.notes[0]) == 2000 and not server.changes
     with pytest.raises(CRMError, match="not to be called"):
-        crm.lead_for("+919000000001")
+        crm.chosen_lead("aa-1")
 
 
 def test_errors_never_show_the_key(monkeypatch):

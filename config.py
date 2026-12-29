@@ -36,7 +36,12 @@ class Settings(BaseSettings):
     crm_api_key: str = ""
     crm_base_url: str = "https://crm.altuscorp.in/api/marketplace"
     crm_service: str = ""
-    crm_resolutions: str = ""  # JSON: our outcome to a resolution name that exists in the CRM
+    crm_resolutions: str = ""  # comma separated, spelled exactly as in the CRM
+    crm_is_test: bool = False  # true only for the dummy CRM; allows --stand-in
+
+    @property
+    def resolutions(self) -> list[str]:
+        return [name.strip() for name in self.crm_resolutions.split(",") if name.strip()]
 
     @property
     def allowed_numbers(self) -> list[str]:
