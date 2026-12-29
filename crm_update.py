@@ -59,7 +59,9 @@ def save_call(crm: CRM, result: dict, models: Models | None = None) -> list[str]
         raise CRMError(f"the resolution was refused: {refused}. Saved: {', '.join(done) or 'nothing new'}")
     return done
 
+
 def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
     if len(sys.argv) != 2:
         print(__doc__)
         return 1

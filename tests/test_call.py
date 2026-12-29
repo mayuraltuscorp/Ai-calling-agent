@@ -8,6 +8,7 @@ from datetime import datetime
 
 import httpx
 import pytest
+import websockets
 from fastapi.testclient import TestClient
 
 import caller
@@ -16,7 +17,7 @@ from caller import NotCalled, PhoneCall, Plivo, why_not
 from config import normalise_phone, settings
 from conftest import plan
 from conversation import FRAME_BYTES, UNFINISHED, Conversation, Listener, sentences
-from speech import Ears, pcm_to_ulaw, ulaw_to_pcm
+from speech import Ears, Speech, SpeechError, pcm_to_ulaw, ulaw_to_pcm
 
 ME = "+919000000001"
 LOUD = array("h", [int(8000 * math.sin(i / 3)) for i in range(FRAME_BYTES // 2)]).tobytes()
@@ -208,3 +209,43 @@ def test_hanging_up_ends_the_call(make_agent):
     agent = make_agent()
     talk(agent, [None])
     assert agent.outcome == "incomplete" and not agent.faults
+
+
+@pytest.mark.parametrize("failures, works", [(1, True), (2, False)])
+def test_one_network_failure_does_not_silence_the_agent(failures, works):
+    asked = []
+
+    def service(request):
+        asked.append(request)
+        if len(asked) <= failures:
+            raise httpx.ConnectError("no network")
+        return httpx.Response(200, content=b"\xff" * 160)
+
+    async def go():
+        speech = Speech(httpx.MockTransport(service))
+        try:
+            return await speech.speak("Hello")
+        finally:
+            await speech.close()
+    if works:
+        assert len(asyncio.run(go())) == 320
+    else:
+        with pytest.raises(SpeechError):
+            asyncio.run(go())
+    assert len(asked) == 2
+
+
+def test_a_service_that_only_sends_errors_is_given_up():
+    async def refuse(socket):
+        await socket.send(json.dumps({"type": "error", "message": "no credit"}))
+
+    async def go():
+        failed = asyncio.Event()
+        async with websockets.serve(refuse, "127.0.0.1", 0) as service:
+            port = service.sockets[0].getsockname()[1]
+            ears = Ears(lambda text: None, failed.set, url=f"ws://127.0.0.1:{port}")
+            try:
+                await asyncio.wait_for(failed.wait(), 10)
+            finally:
+                await ears.close()
+    asyncio.run(go())

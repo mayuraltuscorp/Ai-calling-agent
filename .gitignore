@@ -3,14 +3,16 @@
 .env.*
 !.env.example
 
-# Private: transcripts, results and the do-not-call list
+# Private data and call results
 calls/
 test_calls/
 *.db
 *.csv
+call_results.jsonl
 
 # Python
 venv/
 .venv/
 __pycache__/
 .pytest_cache/
+*.pyc

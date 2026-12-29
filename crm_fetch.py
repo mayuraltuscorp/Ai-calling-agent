@@ -6,6 +6,7 @@ Order: fresh leads first, newest at the top. Then leads whose follow-up is due, 
 Everyone else has been handled or has a follow-up later, and is not called.
 """
 import re
+import sys
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -129,6 +130,7 @@ def to_lead(raw: dict) -> dict:
 
 
 def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
     try:
         crm = CRM()
         config = crm.ask("GET", "leads/config")

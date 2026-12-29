@@ -19,6 +19,8 @@ business problem, answers from approved facts, agrees a follow-up, and updates t
 
 ## Set up (Windows)
 
+Python 3.11 or newer is needed.
+
 ```
 python -m venv venv
 venv\Scripts\pip install -r requirements.txt
@@ -26,7 +28,8 @@ winget install --id Cloudflare.cloudflared
 copy .env.example .env
 ```
 
-Then fill in `.env`.
+Then fill in `.env`. It is private and never goes to GitHub, so ask the team for the keys or create your own.
+`main.py --check` says what is still missing.
 
 ## Use
 
@@ -41,6 +44,28 @@ venv\Scripts\python -m pytest          run the tests; no internet, phone or CRM 
 
 Each call is saved in `calls/`. If the CRM could not be updated, send the saved result again with
 `python crm_update.py calls/<file>.json`; the note is never added twice.
+
+## Carry on with the work
+
+Make a branch for each change, run the tests, and open a pull request:
+
+```
+git switch -c my-change
+venv\Scripts\python -m pytest
+git push -u origin my-change
+```
+
+| To change | Look at |
+|---|---|
+| What the agent knows about the company | `facts.yaml` |
+| How it talks and what it asks | `PROMPT` and `LINES` in `agent.py` |
+| How long it waits, and when it can be interrupted | the constants in `Conversation` and `Listener` in `conversation.py` |
+| The voice, and how names are pronounced | `PLIVO_VOICE_ID` in `.env`, `SAY_AS` in `speech.py` |
+| What each CRM resolution means | `MEANINGS` in `crm_resolution.py` |
+
+Try wording changes with `main.py --chat` first; it is free and nothing rings.
+
+The first version of `caller.py`, a single file, is still in the history: `git show 1961ebb:caller.py`.
 
 ## Which lead is called
 
@@ -76,3 +101,5 @@ unassigned pool, and so do ten "Call Back" in a row.
 - Not confirmed by the company yet: BSS turnover range and modules, the PS fee, and batch dates. The agent does
   not answer these.
 - The Hindi wording needs a review by a native speaker.
+- Setting the activity resolution has been tested with a stand-in for the CRM, not yet on a real lead.
+- Loud voices in the background can delay a reply by a few seconds.

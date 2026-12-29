@@ -81,7 +81,8 @@ class Ears:
                         await socket.send(self._waiting.popleft())
                     self._socket = socket
                     async for message in socket:
-                        failures = 0
+                        if '"Results"' in str(message):  # an error message does not mean that it works again
+                            failures = 0
                         self._handle(message)
             except (OSError, asyncio.TimeoutError, websockets.WebSocketException) as error:
                 log.warning("speech to text connection: %s", type(error).__name__)
@@ -170,15 +171,18 @@ class Speech:
             spoken = text
             for pattern, replacement in SAY_AS:
                 spoken = pattern.sub(replacement, spoken)
-            try:
-                response = await self.client.post(
-                    f"https://api.plivo.com/v1/Account/{settings.plivo_auth_id}/TTS/",
-                    json={"model_id": "koyal-v1", "voice_id": settings.plivo_voice_id, "text": spoken,
-                          "output_format": {"container": "raw", "encoding": "pcm_mulaw", "sample_rate": RATE}})
-                response.raise_for_status()
-            except httpx.HTTPError as error:
-                status = getattr(getattr(error, "response", None), "status_code", "")
-                raise SpeechError(f"text to speech failed: {type(error).__name__} {status}".strip()) from error
+            for last_try in (False, True):  # one short network failure must not end the call
+                try:
+                    response = await self.client.post(
+                        f"https://api.plivo.com/v1/Account/{settings.plivo_auth_id}/TTS/",
+                        json={"model_id": "koyal-v1", "voice_id": settings.plivo_voice_id, "text": spoken,
+                              "output_format": {"container": "raw", "encoding": "pcm_mulaw", "sample_rate": RATE}})
+                    response.raise_for_status()
+                    break
+                except httpx.HTTPError as error:
+                    if last_try:
+                        status = getattr(getattr(error, "response", None), "status_code", "")
+                        raise SpeechError(f"text to speech failed: {type(error).__name__} {status}".strip()) from error
             if not response.content:
                 raise SpeechError("text to speech failed: no sound came back")
             if len(self._cache) >= 300:
