@@ -234,7 +234,8 @@ def test_the_crm_flow_by_typing(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr("sys.stdout.reconfigure", lambda **k: None, raising=False)
     monkeypatch.setattr("sys.argv", ["main.py", "--crm", "--chat", "--gemini"])
     assert main.main() == 0
-    assert server.changes == [{"resolution_name": "Call Back"}] and len(server.notes) == 1
+    assert server.changes[0]["resolution_name"] == "Call Back" and "follow_up_at" in server.changes[0]  # they were busy
+    assert len(server.notes) == 1 and "Try again on" in server.notes[0]
     assert set(asked) == {"generativelanguage.googleapis.com"} and "CRM updated" in capsys.readouterr().out
 
 
@@ -244,3 +245,46 @@ def test_a_broken_off_call_never_makes_a_junk_lead(monkeypatch):
             "transcript": [{"speaker": "caller", "text": "my business is a medical store"}]}
     assert crm_resolution.choose(talk, models("Junk Lead"))[0] is None
     assert crm_resolution.choose(talk, models("Call Back"))[0] == "Call Back"
+
+
+OURS = ("AI voice agent call: Wants to talk to the team. Interest: hot. Business: Pharmaceuticals. Problem: Moving goods from one place "
+        "to another. Other: Prefers BSS. Call back on 30 Dec 2026 at 16:00 IST. Email: r@gmail.com. To do: send the details. "
+        "Resolution Scheduled: agreed. [ref call-1]")
+
+
+def test_the_last_call_is_remembered_from_our_own_notes_only():
+    crm = connect(FakeCRM([lead("a", 1, notes=[OURS]), lead("b", 1, notes=["Business: rude man. Problem: never pays."])]))
+    assert crm.remember(crm.lead("a"))["last_call"] == {
+        "date": "28 December", "business": "Pharmaceuticals", "problem": "Moving goods from one place to another"}
+    assert crm.remember(crm.lead("b"))["last_call"] is None
+    crm = connect(FakeCRM([lead("c", 1, notes=["AI voice agent call: Call ended early. Business: medical. Problem: unclear. [ref call-2]"])]))
+    assert crm.remember(crm.lead("c"))["last_call"] == {"date": "28 December", "business": "medical"}
+    crm = connect(FakeCRM([lead("d", 1, notes=["AI voice agent call: Done. Business: Scale-Up Shastra (BSS). Problem: Workflow. [ref call-3]"])]))
+    assert crm.remember(crm.lead("d"))["last_call"] == {"date": "28 December", "problem": "Workflow"}
+
+
+def test_nobody_answered_is_tried_again_three_times():
+    from datetime import datetime
+    from agent import IST
+    from main import try_again
+    missed = "AI voice agent call: Not answered. Interest: cold. [ref call-3]"
+    crm = connect(FakeCRM([lead("a", 1, notes=[missed, missed])]))
+    assert crm.remember(crm.lead("a"))["tries"] == 2
+    settings.call_window_start, settings.call_window_end = 10, 19
+    noon, evening = datetime(2026, 12, 29, 12, 0, tzinfo=IST), datetime(2026, 12, 29, 18, 0, tzinfo=IST)
+    for now, tries, expected in ((noon, 0, "2026-12-29T15:00"), (evening, 1, "2026-12-30T11:00"), (noon, 2, "None")):
+        result = {"outcome": "no_answer", "follow_up_at": None}
+        try_again(result, {"tries": tries, "next_follow_up_at": "2026-12-28T10:00:00+05:30"}, now)
+        assert str(result["follow_up_at"]).startswith(expected) and result["retry"]
+    agreed = {"outcome": "meeting", "follow_up_at": "x"}
+    try_again(agreed, {}, noon)
+    missed_one = {"outcome": "no_answer", "follow_up_at": None}
+    try_again(missed_one, {"next_follow_up_at": "2026-12-30T16:00:00+05:30"}, noon)
+    assert missed_one["follow_up_at"] is None  # the agreed time is not overwritten
+    assert agreed == {"outcome": "meeting", "follow_up_at": "x"}
+
+
+def test_a_second_try_is_not_an_agreed_meeting(monkeypatch):
+    monkeypatch.setattr(settings, "crm_resolutions", "Scheduled, Call Back, Ringing, DND, Junk Lead")
+    missed = {**RESULT, "outcome": "no_answer", "transcript": [], "retry": "Try again on 30 Dec at 11:00."}
+    assert crm_resolution.choose(missed, models("Scheduled"))[0] == "Ringing"

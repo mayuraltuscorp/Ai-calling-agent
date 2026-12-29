@@ -158,6 +158,7 @@ class Conversation:
     QUIET_SECONDS = 0.5
     PAUSE_SECONDS = 1.8  # how long to wait when a sentence sounds unfinished
     HESITATION_SECONDS = 3.0  # after "so..." they are given time to go on
+    HOLD_SECONDS = 45.0  # after "one minute, please"
     MAX_RETHINKS = 2
 
     def __init__(self, socket, stream_id: str, agent: Agent, speech, max_seconds: float):
@@ -237,7 +238,8 @@ class Conversation:
         silent, begun = 0, ""
         while not agent.ended and time.monotonic() < self.deadline:
             try:
-                text = await asyncio.wait_for(self.heard.get(), self.HESITATION_SECONDS if begun else self.SILENCE_SECONDS)
+                text = await asyncio.wait_for(self.heard.get(), self.HESITATION_SECONDS if begun
+                                              else self.HOLD_SECONDS if agent.holding else self.SILENCE_SECONDS)
             except asyncio.TimeoutError:
                 if self.listener.talking and time.monotonic() - self.listener.last_loud < 2:  # not only noise in the room
                     continue
@@ -247,6 +249,7 @@ class Conversation:
                 silent += 1
                 if silent > 1:
                     break
+                agent.holding = False
                 await self._say(agent.line("still_there"))
                 continue
             if text is None:
@@ -317,7 +320,7 @@ class Conversation:
     # ---- outgoing sound ----
 
     async def _say(self, text: str, interruptible: bool = True) -> None:
-        if self.hung_up.is_set():
+        if self.hung_up.is_set() or not text:  # it says nothing to words that were not meant for it
             return
         asked = time.monotonic()
         pieces = [Piece(self.speech, piece) for piece in sentences(text)]

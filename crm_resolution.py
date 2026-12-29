@@ -55,7 +55,7 @@ def choose(result: dict, models: Models) -> tuple[str | None, str]:
         return None, "CRM_RESOLUTIONS is empty in .env"
     talk = "\n".join(f"{'AGENT' if t['speaker'] == 'agent' else 'PERSON'}: {readable(t)}" for t in result["transcript"])
     question = (f"Summary: {result['summary']}\nInterest: {result['interest']}\n"
-                f"Agreed follow-up: {result['follow_up_at'] or 'none'}\n\nTranscript:\n{talk[-6000:]}")
+                f"Agreed follow-up: {'none' if result.get('retry') else result['follow_up_at'] or 'none'}\n\nTranscript:\n{talk[-6000:]}")
     words = " ".join(turn["text"] for turn in result["transcript"] if turn["speaker"] == "caller").split()
     if not words or (result["outcome"] == "incomplete" and len(words) <= 3):
         names = [name for name in names if "interest" not in name.lower()]  # too little was said to show any
@@ -63,7 +63,8 @@ def choose(result: dict, models: Models) -> tuple[str | None, str]:
         names = [name for name in names if not STOP_NAME.search(name)]
     if result["outcome"] != "wrong_number":  # a call that broke off says nothing about the lead
         names = [name for name in names if "junk" not in name.lower()]
-    if not result["follow_up_at"]:
+    agreed = result["follow_up_at"] if result["outcome"] in ("meeting", "callback", "completed") and not result.get("retry") else None
+    if not agreed:
         names = [name for name in names if name.lower() != "scheduled"]
     exact = {name.lower(): name for name in names}
     strong = models.names[:-1] or models.names  # the last model is a stopgap for live calls and judges poorly

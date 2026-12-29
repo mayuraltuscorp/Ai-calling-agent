@@ -20,7 +20,7 @@ import json
 import logging
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -29,7 +29,7 @@ from agent import IST, Agent, ModelError, Models
 from caller import NotCalled, PhoneCall, Plivo, block_number, blocked_numbers, public_address, server, tunnel_program, why_not
 from config import CALLS, normalise_phone, settings
 from conversation import sentences
-from crm_fetch import CRM, CRMError
+from crm_fetch import MAX_TRIES, CRM, CRMError, moment
 from crm_update import save_call
 from speech import Speech, SpeechError
 
@@ -43,7 +43,7 @@ def chat(crm: CRM | None = None, lead: dict | None = None) -> None:
             break
         start = time.monotonic()
         answer = agent.reply(text)
-        print(f"Agent: {answer}   ({time.monotonic() - start:.1f}s, {agent.models.last or 'rules'})")
+        print(f"Agent: {answer or '(waits)'}   ({time.monotonic() - start:.1f}s, {agent.models.last or 'rules'})")
     if crm:
         if input(f"\nWrite this practice talk to the CRM lead {lead['name'] or lead['id']}? Type yes: ").strip().lower() == "yes":
             finish("", crm, agent, SimpleNamespace(seconds=time.monotonic() - began, timings=[]), stand_in=True)
@@ -151,6 +151,23 @@ async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool,
     return 0
 
 
+def try_again(result: dict, lead: dict, now: datetime) -> None:
+    """Nobody answered, or they were busy and named no time: three hours later, or the next morning."""
+    if result["follow_up_at"] or result["outcome"] not in ("no_answer", "callback"):
+        return
+    if moment(lead.get("next_follow_up_at")) > now:
+        return  # a time that is already agreed stays
+    tries = lead.get("tries") or 0
+    if result["outcome"] == "no_answer" and tries + 1 >= MAX_TRIES:
+        result["retry"] = f"Nobody answered {tries + 1} times: no more automatic tries."
+        return
+    later = (now + timedelta(hours=3)).replace(second=0, microsecond=0)
+    if not settings.call_window_start <= later.hour < settings.call_window_end or later.date() != now.date():
+        later = (now + timedelta(days=1)).replace(hour=min(settings.call_window_start + 1, 23), minute=0, second=0, microsecond=0)
+    result["follow_up_at"] = later.isoformat()
+    result["retry"] = f"Try again on {later:%d %b at %H:%M}."
+
+
 def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall, stand_in: bool) -> None:
     """Keep the result on this computer first, then update the CRM."""
     if agent.outcome in ("opt_out", "wrong_number") and not stand_in:  # then the lead is blocked, not your phone
@@ -158,6 +175,8 @@ def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall, sta
     now = datetime.now(IST)
     result = {"call_id": f"call-{now:%Y%m%d-%H%M%S}", "called_at": now.isoformat(timespec="seconds"),
               **agent.result(), "seconds": phone_call.seconds, "timings": phone_call.timings}
+    if crm:
+        try_again(result, agent.lead, now)
     CALLS.mkdir(exist_ok=True)
     file = CALLS / f"{now:%Y-%m-%d-%H%M%S}.json"
     file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -210,6 +229,7 @@ def main() -> int:
             blocked = blocked_numbers()
             callable_numbers = None if practice else [n for n in ([phone] if args.to else allowed) if n not in blocked]
             lead = crm.chosen_lead(args.lead, practice) if args.lead else crm.next_lead(callable_numbers)
+            lead = crm.remember(lead)
             if not practice:
                 phone = normalise_phone(lead["phone"])
             print(f"CRM        ok: next is {lead['name'] or lead['id']} ({lead['standing']}), product {lead['product']}, "

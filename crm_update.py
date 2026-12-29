@@ -27,6 +27,8 @@ def note_text(result: dict) -> str:
         text += f" Email: {result['email']}{'' if result.get('email_confirmed') else ' (not confirmed by them)'}."
     if result["outcome"] == "meeting" and result["follow_up_at"]:
         text += " To do: send the details and a Google Meet link for the 15 minute call with Mitul or Rohan."
+    if result.get("retry"):
+        text += f" {result['retry']}"
     if result.get("resolution"):
         text += f" Resolution {result['resolution']}: {result['resolution_reason']}"
     mark = f"[ref {result['call_id']}]"
@@ -56,6 +58,8 @@ def save_call(crm: CRM, result: dict, models: Models | None = None) -> list[str]
                 done.append(key)
             except CRMError as error:
                 refused.append(f"{key} ({value}): {error}")
+    if result.get("retry") and result["follow_up_at"] and "follow_up_at" not in done:
+        result["retry"] = None
     if result["resolution"] and "resolution_name" not in done:
         result["resolution"], result["resolution_reason"] = None, "the CRM refused it"
     done = [f"resolution {result['resolution']}" if key == "resolution_name" else key for key in done]

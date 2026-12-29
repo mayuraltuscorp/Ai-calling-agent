@@ -97,6 +97,19 @@ whose follow-up is due, the longest waiting first. `--lead ID` picks one yoursel
 To practise with a dummy CRM, set `CRM_IS_TEST=true` and run `main.py --crm --stand-in`. It takes the next lead from
 the CRM but rings your own phone. Set it back to `false` before using the real CRM.
 
+## What it knows and how it reacts
+
+- **Name and company** come from the lead. Entries that are not real names ("zzz", "Test") are not spoken. The name is
+  not sent to the AI model; the company and what was said in the last call are.
+- **Last call**: only this agent's own notes are read (`remember` in `crm_fetch.py`), never notes written by people.
+- **Driving or in a meeting**: it asks when to call back and ends. **Somebody else answers**: it asks when to try again.
+- **"One minute please"**: it waits up to 45 seconds and then repeats its question.
+- **Voicemail**: it says nothing and ends. **Angry**: it apologises and asks whether to stop calling.
+- **No answer, or no time named**: a follow-up three hours later or the next morning, at most three unanswered calls in
+  a row. Nothing rings by itself; `main.py --crm` takes the lead when it is due. An agreed time is never overwritten.
+
+The sentences are in `LINES` in `agent.py`, the words it listens for in `rules.py`.
+
 ## What is written to the CRM
 
 A note with the outcome, summary and email address, the activity resolution and the next follow-up. A confirmed email

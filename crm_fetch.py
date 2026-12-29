@@ -7,7 +7,7 @@ Everyone else has been handled or has a follow-up later, and is not called.
 """
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 import httpx
@@ -18,6 +18,9 @@ from crm_resolution import STOP_NAME
 PAGE = 100  # the API's maximum
 DO_NOT_CALL = "DO NOT CALL"
 CALL_MARK = "[ref call-"  # in every note this agent writes
+MAX_TRIES = 3  # calls without an answer, then the lead is left to a person
+_PARTS = re.compile(r"\b(Business|Problem|Budget|Decision maker|Timeline|Other|Call back on|Colleague to answer|Email|To do|Resolution)\b:? ")
+_NOTHING = re.compile(r"^\s*(unclear|unknown|none|not )|shastra|\bBSSO?\b|\bPSO?\b|orientation", re.I)  # or our own program
 
 
 class CRMError(Exception):
@@ -67,6 +70,21 @@ class CRM:
 
     def activities(self, lead_id: str) -> list[dict]:
         return self.ask("GET", f"{path(lead_id)}/notes").get("activities") or []
+
+    def remember(self, lead: dict) -> dict:
+        """The lead with what this agent's own notes say: the last talk, and how often nobody answered since.
+        Notes of other people are not used; they may hold things that a customer should not hear."""
+        ours = sorted((a for a in self.activities(lead["id"]) if CALL_MARK in (a.get("note") or "")),
+                      key=lambda a: moment(a.get("created_at")), reverse=True)
+        tries = next((i for i, a in enumerate(ours) if "call: Not answered" not in a["note"]), len(ours))
+        for item in ours:
+            pieces = _PARTS.split(re.split(r" Resolution | \[ref ", item["note"])[0])
+            told = {k.lower(): v.strip(" .") for k, v in zip(pieces[1::2], pieces[2::2]) if k in ("Business", "Problem")}
+            told = {k: v[:200] for k, v in told.items() if v and not _NOTHING.search(v)}
+            if told:
+                day = moment(item.get("created_at")).astimezone(timezone(timedelta(hours=5, minutes=30)))
+                return {**lead, "tries": tries, "last_call": {"date": f"{day.day} {day:%B}", **told}}
+        return {**lead, "tries": tries, "last_call": None}
 
     def standing(self, lead: dict) -> str:
         """"fresh", "due", "later", "handled" or "blocked". Needs a lead from lead(), which has the resolution."""
@@ -127,7 +145,8 @@ def to_lead(raw: dict) -> dict:
             "phone": raw.get("phone"), "email": raw.get("email"), "product": product.get("name") or product.get("code"),
             "stage": stage.get("name") if isinstance(stage, dict) else stage,  # a list gives an object
             "resolution": raw.get("resolution"), "next_follow_up_at": raw.get("next_follow_up_at"),
-            "created_at": raw.get("created_at"), "custom_data": raw.get("custom_data") or {}}
+            "created_at": raw.get("created_at"), "custom_data": raw.get("custom_data") or {},
+            "company": (raw.get("custom_data") or {}).get("company_name")}
 
 
 def main() -> int:
