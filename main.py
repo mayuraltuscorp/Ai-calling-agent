@@ -5,6 +5,10 @@
     python main.py            call your own phone
     python main.py --crm      call the next CRM lead (fresh first), then update that lead
 
+Add --gemini to any of these to test with Gemini only, so Groq's daily requests are kept for real calls.
+
+    python main.py --crm --chat    practise the whole CRM flow by typing: fetch a lead, talk, update that lead
+
 With --crm: --lead ID picks a lead yourself. --stand-in rings your own phone in place of the lead,
 to practise with the dummy CRM; it needs CRM_IS_TEST=true in .env.
 
@@ -17,6 +21,7 @@ import logging
 import sys
 import time
 from datetime import datetime
+from types import SimpleNamespace
 
 import httpx
 
@@ -29,8 +34,8 @@ from crm_update import save_call
 from speech import Speech, SpeechError
 
 
-def chat() -> None:
-    agent = Agent()
+def chat(crm: CRM | None = None, lead: dict | None = None) -> None:
+    agent, began = Agent(lead), time.monotonic()
     print(f"Type what the caller says. Empty line to stop.\n\nAgent: {agent.opening}")
     while not agent.ended:
         text = input("You:   ").strip()
@@ -39,6 +44,10 @@ def chat() -> None:
         start = time.monotonic()
         answer = agent.reply(text)
         print(f"Agent: {answer}   ({time.monotonic() - start:.1f}s, {agent.models.last or 'rules'})")
+    if crm:
+        if input(f"\nWrite this practice talk to the CRM lead {lead['name'] or lead['id']}? Type yes: ").strip().lower() == "yes":
+            finish("", crm, agent, SimpleNamespace(seconds=time.monotonic() - began, timings=[]), stand_in=True)
+        return
     result = agent.result()
     print(f"\nOutcome: {result['outcome']}, interest: {result['interest']}\n{result['summary']}")
 
@@ -56,10 +65,22 @@ async def check(speech: Speech, plivo: Plivo, phone: str | None) -> bool:
         return f"spoke and heard it back in {time.monotonic() - start:.1f}s"
 
     async def reasoning():
-        models = Models()
-        await asyncio.to_thread(models.ask, 'Reply with only this JSON: {"action": "continue", "say": "ok"}',
-                                [{"role": "user", "content": "Hello"}])
-        return models.last
+        def state(name):
+            models = Models()
+            try:
+                models.ask('Reply with only this JSON: {"action": "continue", "say": "ok"}', [{"role": "user", "content": "Hello"}], names=[name])
+            except ModelError as error:
+                return False, f"{name} NOT AVAILABLE ({str(error).split()[-1]})"
+            few = models.left.isdigit() and int(models.left) < 10
+            return not few, name + (f" {models.left} requests left today" if models.left else " ready") + (" - TOO FEW for a call" if few else "")
+
+        names = Models().names
+        states = await asyncio.gather(*(asyncio.to_thread(state, name) for name in names))
+        text = "\n           ".join(line for _, line in states)
+        if not any(ready for ready, _ in states):
+            raise ModelError(f"no model has enough requests for a call\n           {text}")
+        weak = names[1:] and not any(ready for ready, _ in states[:-1])
+        return ("WEAK MODEL ONLY, the better ones are used up for now\n           " if weak else "") + text
 
     reasons = why_not(phone)
     if not settings.public_base_url and not tunnel_program():
@@ -77,6 +98,8 @@ def report(result: dict) -> str:
     lines = [f"Outcome: {result['outcome']}, interest: {result['interest']}, {result['seconds']:.0f} seconds"]
     lines += [f"{'Agent' if t['speaker'] == 'agent' else 'You  '}: {t['text']}" for t in result["transcript"]]
     lines.append(f"\nSummary: {result['summary']}")
+    if result["email"]:
+        lines.append(f"Email: {result['email']}{'' if result['email_confirmed'] else ' (not confirmed)'}")
     waits = [t["hear"] + t["think"] + t["voice"] for t in result["timings"]]
     if waits:
         lines.append(f"Silence before a reply: average {sum(waits) / len(waits):.1f}s, longest {max(waits):.1f}s")
@@ -103,7 +126,7 @@ async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool,
                     print(f"Afterwards the CRM lead {lead['name'] or lead['id']} is updated: activity resolution, "
                           "follow-up and a note.")
                 agreed = await asyncio.to_thread(
-                    input, "Is it your own phone, and do you agree to an AI call that is transcribed? Type yes: ")
+                    input, "Does the owner of this phone agree to an AI call that is transcribed? Type yes: ")
                 if agreed.strip().lower() != "yes":
                     return 1
                 await asyncio.gather(*(speech.speak(piece) for piece in sentences(agent.opening)))  # ready to play
@@ -156,20 +179,27 @@ def main() -> int:
     parser.add_argument("--lead", metavar="ID")
     parser.add_argument("--stand-in", action="store_true")
     parser.add_argument("--to", metavar="NUMBER")
+    parser.add_argument("--gemini", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     sys.stdout.reconfigure(encoding="utf-8")
 
-    if args.chat:
+    if args.gemini:
+        if not settings.gemini_api_key:
+            print("--gemini needs GEMINI_API_KEY in .env")
+            return 1
+        settings.llm_model = settings.cerebras_api_key = ""  # for this run only
+    if args.chat and not args.crm:
         chat()
         return 0
+    practice = args.stand_in or args.chat  # the lead's own phone never rings
     if (args.lead or args.stand_in) and not args.crm:
         parser.error("--lead and --stand-in need --crm")
-    if args.stand_in and not settings.crm_is_test:
-        print("--stand-in writes your practice call onto a lead. Set CRM_IS_TEST=true in .env, only for the dummy CRM.")
+    if practice and not settings.crm_is_test:
+        print("This writes your practice call onto a lead. Set CRM_IS_TEST=true in .env, only for the dummy CRM.")
         return 1
     allowed = settings.allowed_numbers
-    if not args.to and len(allowed) != 1 and (args.stand_in or not args.crm):
+    if not args.chat and not args.to and len(allowed) != 1 and (args.stand_in or not args.crm):
         print("Put your mobile number in LIVE_ALLOWED_NUMBERS in .env, or choose one of several with --to NUMBER")
         return 1
     phone = normalise_phone(args.to) if args.to else allowed[0] if allowed else None
@@ -178,15 +208,18 @@ def main() -> int:
         try:
             crm = CRM()
             blocked = blocked_numbers()
-            callable_numbers = None if args.stand_in else [n for n in ([phone] if args.to else allowed) if n not in blocked]
-            lead = crm.chosen_lead(args.lead) if args.lead else crm.next_lead(callable_numbers)
-            if not args.stand_in:
+            callable_numbers = None if practice else [n for n in ([phone] if args.to else allowed) if n not in blocked]
+            lead = crm.chosen_lead(args.lead, practice) if args.lead else crm.next_lead(callable_numbers)
+            if not practice:
                 phone = normalise_phone(lead["phone"])
             print(f"CRM        ok: next is {lead['name'] or lead['id']} ({lead['standing']}), product {lead['product']}, "
                   f"stage {lead['stage']}")
         except CRMError as error:
             print(f"CRM        NOT READY: {error}")
             return 1
+    if args.chat:
+        chat(crm, lead)
+        return 0
     return asyncio.run(call(phone, crm, lead, args.check, args.stand_in))
 
 

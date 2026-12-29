@@ -118,20 +118,24 @@ def test_the_result_is_written_once():
 @pytest.mark.parametrize("answer", ["Very Interested", "", 7])
 def test_a_resolution_the_crm_does_not_have_is_never_set(answer):
     server = FakeCRM()
-    save_call(connect(server), RESULT, answer)
+    save_call(connect(server), {**RESULT, "outcome": "completed"}, answer)
     assert "resolution_name" not in server.changes[0] and server.notes
+    server = FakeCRM()
+    save_call(connect(server), RESULT, answer)  # an agreed meeting is clear without the model
+    assert server.changes[0].get("resolution_name") in (None, "Interested")
 
 
 def test_silence_is_never_a_refusal():
     result = {**RESULT, "outcome": "no_answer", "transcript": [{"speaker": "agent", "text": "Hello"}]}
-    assert crm_resolution.choose(result, models("Not Interested"))[0] is None
+    assert crm_resolution.choose(result, models("Not Interested"))[0] == "Not Answered"
     assert crm_resolution.choose(result, models("Not Answered"))[0] == "Not Answered"
     hello = {**RESULT, "outcome": "incomplete", "transcript": [{"speaker": "caller", "text": "hello?"}]}
     assert crm_resolution.choose(hello, models("Not Interested"))[0] is None
 
 
 def test_do_not_call_needs_a_real_request():
-    assert crm_resolution.choose(RESULT, models("Do Not Call"))[0] is None
+    assert crm_resolution.choose(RESULT, models("Do Not Call"))[0] == "Interested"
+    assert crm_resolution.choose({**RESULT, "outcome": "completed"}, models("Do Not Call"))[0] is None
     assert crm_resolution.choose({**RESULT, "outcome": "opt_out"}, models("Do Not Call"))[0] == "Do Not Call"
 
 
@@ -143,7 +147,7 @@ def test_scheduled_needs_an_agreed_day(monkeypatch):
 
 def test_the_weak_model_never_decides():
     fake = FakeModel(429)
-    assert crm_resolution.choose(RESULT, Models(httpx.MockTransport(fake)))[0] is None
+    assert crm_resolution.choose({**RESULT, "outcome": "completed"}, Models(httpx.MockTransport(fake)))[0] is None
     assert {request["model"] for request in fake.seen} == {"first"}
 
 
@@ -166,6 +170,26 @@ def test_a_refused_resolution_does_not_lose_the_follow_up():
     assert len(server.notes) == 1 and "Resolution Interested" not in server.notes[0]
 
 
+def test_the_email_is_noted_and_fills_an_empty_field_only():
+    result = {**RESULT, "email": "r@gmail.com", "email_confirmed": True}
+    server = FakeCRM()
+    assert "email" in save_call(connect(server), result)
+    assert server.changes[0]["email"] == "r@gmail.com" and "r@gmail.com" in server.notes[0] and "Google Meet" in server.notes[0]
+    for lead, changed in (({**LEAD, "email": "old@x.in"}, {}), (LEAD, {"email_confirmed": False})):
+        server = FakeCRM([lead])
+        save_call(connect(server), {**result, **changed})
+        assert "email" not in server.changes[0] and "r@gmail.com" in server.notes[0]
+
+
+def test_a_lead_marked_dnd_is_not_called():
+    crm = connect(FakeCRM([lead("dnd", 9, resolution="DND", next_follow_up_at="2026-12-20T09:00:00Z")]))
+    with pytest.raises(CRMError, match="no lead"):
+        crm.next_lead(None)
+    with pytest.raises(CRMError, match="not to be called"):
+        crm.chosen_lead("dnd")
+    assert crm.chosen_lead("dnd", practice=True)["id"] == "dnd"
+
+
 def test_someone_who_said_stop_is_not_called_from_the_crm_again():
     server = FakeCRM()
     crm = connect(server)
@@ -180,3 +204,43 @@ def test_errors_never_show_the_key(monkeypatch):
     with pytest.raises(CRMError) as error:
         connect(FakeCRM(error=401)).leads()
     assert "401: Invalid or paused" in str(error.value) and "secret" not in str(error.value)
+
+
+@pytest.mark.parametrize("outcome, name", [("meeting", "Scheduled"), ("callback", "Call Back"), ("no_answer", "Ringing"),
+                                           ("opt_out", "DND"), ("wrong_number", "Junk Lead"), ("not_interested", None)])
+def test_clear_outcomes_need_no_model(monkeypatch, outcome, name):
+    monkeypatch.setattr(settings, "crm_resolutions", "Scheduled, Call Back, Ringing, DND, Junk Lead")
+    busy = Models(httpx.MockTransport(FakeModel(429)))
+    assert crm_resolution.choose({**RESULT, "outcome": outcome}, busy)[0] == name
+
+
+def test_the_crm_flow_by_typing(monkeypatch, tmp_path, capsys):
+    """Fetch, talk and update without a phone, with Gemini only."""
+    import main
+    from conftest import plan
+    server, asked = FakeCRM([lead("fresh one", 27)]), []
+
+    def model(request):
+        asked.append(request.url.host)
+        answer = {"resolution": "Call Back", "reason": "Busy."} if b"CRM activity resolution" in request.content else plan(action="goodbye")
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
+    typed = iter(["I am busy, bye", "yes"])
+    monkeypatch.setattr("builtins.input", lambda *a: next(typed))
+    monkeypatch.setattr(main, "CRM", lambda: connect(server))
+    monkeypatch.setattr(main, "CALLS", tmp_path)
+    monkeypatch.setattr("agent.Models", lambda: Models(httpx.MockTransport(model)))
+    monkeypatch.setattr(settings, "crm_is_test", True)
+    monkeypatch.setattr(settings, "gemini_api_key", "G")
+    monkeypatch.setattr("sys.stdout.reconfigure", lambda **k: None, raising=False)
+    monkeypatch.setattr("sys.argv", ["main.py", "--crm", "--chat", "--gemini"])
+    assert main.main() == 0
+    assert server.changes == [{"resolution_name": "Call Back"}] and len(server.notes) == 1
+    assert set(asked) == {"generativelanguage.googleapis.com"} and "CRM updated" in capsys.readouterr().out
+
+
+def test_a_broken_off_call_never_makes_a_junk_lead(monkeypatch):
+    monkeypatch.setattr(settings, "crm_resolutions", "Scheduled, Call Back, Ringing, DND, Junk Lead")
+    talk = {**RESULT, "outcome": "incomplete", "follow_up_at": None,
+            "transcript": [{"speaker": "caller", "text": "my business is a medical store"}]}
+    assert crm_resolution.choose(talk, models("Junk Lead"))[0] is None
+    assert crm_resolution.choose(talk, models("Call Back"))[0] == "Call Back"

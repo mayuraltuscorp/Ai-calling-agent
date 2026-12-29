@@ -5,9 +5,3 @@ httpx>=0.27
 pydantic-settings>=2.4
 PyYAML>=6.0
 pytest>=8.0
-
-# Only for the first version of caller.py (git show 1961ebb:caller.py)
-requests
-plivo
-python-dotenv
-google-genai

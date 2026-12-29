@@ -16,6 +16,7 @@ business problem, answers from approved facts, agrees a follow-up, and updates t
 | `crm_resolution.py` | Understands the call summary and picks the activity resolution |
 | `crm_update.py` | Writes the result of the call to the CRM |
 | `config.py` | Settings from `.env` |
+| `tests/` | Checks that run without a phone, the internet or the CRM |
 
 ## Set up (Windows)
 
@@ -38,9 +39,12 @@ venv\Scripts\python main.py --chat     talk to the agent by typing; no phone, no
 venv\Scripts\python main.py --check    test every service without calling
 venv\Scripts\python main.py            call the number in LIVE_ALLOWED_NUMBERS
 venv\Scripts\python main.py --crm      call the next CRM lead and update it afterwards
+venv\Scripts\python main.py --crm --chat   practise the CRM flow by typing; needs CRM_IS_TEST=true
 venv\Scripts\python crm_fetch.py       check the CRM key, list leads and the resolutions in use; changes nothing
 venv\Scripts\python -m pytest          run the tests; no internet, phone or CRM is used
 ```
+
+Add `--gemini` to test with Gemini only and keep Groq's daily requests for real calls.
 
 Each call is saved in `calls/`. If the CRM could not be updated, send the saved result again with
 `python crm_update.py calls/<file>.json`; the note is never added twice.
@@ -65,11 +69,28 @@ git push -u origin my-change
 
 Try wording changes with `main.py --chat` first; it is free and nothing rings.
 
-The first version of `caller.py`, a single file, is still in the history: `git show 1961ebb:caller.py`.
+The first version of `caller.py`, a single file, is still in the history: `git show 1961ebb:caller.py`. To run it, first
+`pip install requests plivo python-dotenv google-genai`.
+
+## The order of a call
+
+1. The caller's company and challenge.
+2. An overview of the two orientations, Productivity Shastra and Business Scale-Up Shastra (`LINES["overview"]` in `agent.py`).
+3. Questions, and which of the two fits.
+4. Only if the caller is interested: 15 minutes with Mitul or Rohan, tomorrow or the day after.
+
+The model proposes each step and `_in_order` in `agent.py` keeps the order. A caller who asks for a person gets one at once.
+
+After a yes it agrees the day and the time (an hour the caller did not say is never accepted), asks for the email address, reads it back and corrects it if needed. The address is understood on this computer (`spoken_email` in
+`rules.py`) and is not sent to the AI model. **The agent does not send the email or create the Google Meet link:** the
+note on the CRM lead asks the team to do it.
+
+If they say no, the agent tries once before the overview (`pitch`) and once after it (`objection`), then ends the call
+politely. "Don't call me again" and a wrong number end it at once.
 
 ## Which lead is called
 
-Fresh leads first, the newest at the top: no resolution, no follow-up, and not called by the agent before. Then leads
+Leads are read from the lists in `CRM_SERVICE`, for example `qualified_leads,leads`. Fresh leads first, the newest at the top: no resolution, no follow-up, and not called by the agent before. Then leads
 whose follow-up is due, the longest waiting first. `--lead ID` picks one yourself. Only leads whose number is in
 `LIVE_ALLOWED_NUMBERS` can be called.
 
@@ -78,12 +99,14 @@ the CRM but rings your own phone. Set it back to `false` before using the real C
 
 ## What is written to the CRM
 
-A note with the outcome and summary, the activity resolution and the next follow-up. Name, phone, product, stage,
-owner and BANT status are never changed.
+A note with the outcome, summary and email address, the activity resolution and the next follow-up. A confirmed email
+address also fills the lead's email field if that is empty. Name, phone, product, stage, owner and BANT status are never
+changed. A lead whose resolution is DND is never called.
 
 The resolution is chosen by the AI model from the names in `CRM_RESOLUTIONS`, and the reason is added to the note.
-Copy those names from the CRM's dropdown; the API does not list them. If none fits, it is left unchanged. Their
-meanings are in `crm_resolution.py`. Some have side effects in the CRM: "Abandoned" releases the lead to the
+Copy those names from the CRM's dropdown; the API does not list them. If none fits, it is left unchanged. If no good
+model is free, clear outcomes such as an agreed meeting or an unanswered call are set by rule. Their meanings are in
+`crm_resolution.py`. Some have side effects in the CRM: "Abandoned" releases the lead to the
 unassigned pool, and so do ten "Call Back" in a row.
 
 ## Safety
@@ -97,9 +120,12 @@ unassigned pool, and so do ten "Call Back" in a row.
 
 - Groq's free plan allows about 100 requests a day and 8,000 tokens a minute for each model, so the agent moves
   to the next model when one is busy. The last model in the list is clearly weaker.
-- What callers say is sent to Plivo and Groq. Use the free plan with your own phone only, not with customers.
-- Not confirmed by the company yet: BSS turnover range and modules, the PS fee, and batch dates. The agent does
+- `CEREBRAS_API_KEY` and `GEMINI_API_KEY` in `.env` add those services. The agent switches between all of them by itself.
+- What callers say is sent to Plivo and the reasoning services (Groq, and Cerebras or Google if you add them). Use the free plan with your own phone only, not with customers.
+- Not confirmed by the company yet: BSS turnover range and modules, PS hours per week, and batch dates. The agent does
   not answer these.
 - The Hindi wording needs a review by a native speaker.
-- Setting the activity resolution has been tested with a stand-in for the CRM, not yet on a real lead.
-- Loud voices in the background can delay a reply by a few seconds.
+- Fetching, calling and updating were tested on test leads in the real CRM, on 29 December 2026.
+- People talking near the caller are heard too: test in a quiet room.
+- The laptop must stay online during the call. If the connection drops, the program waits up to 10 minutes before it saves.
+- Not ready for customers yet: that needs a paid AI plan, a server, and the rules for AI sales calls in India.

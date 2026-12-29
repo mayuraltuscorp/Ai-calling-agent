@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     plivo_auth_id: str = ""
     plivo_auth_token: str = ""
     plivo_from_number: str = ""
-    plivo_voice_id: str = "6uWzc4xFj31t4jNJUaED"  # Meera, a female Hindi voice
+    plivo_voice_id: str = "H25SvwivznBqsIx1R7hX"  # Nisha, Indian English; also reads Hindi
 
     # Who may be called
     live_calls_enabled: bool = False
@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_model: str = "qwen/qwen3.8-27b,openai/gpt-oss-120b,openai/gpt-oss-20b"
+    # Optional other services. With a key, their model joins the list: Cerebras first, Gemini before the weakest one.
+    cerebras_api_key: str = ""
+    cerebras_model: str = "qwen-3.8-27b"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.8-flash"
 
     # Company CRM
     crm_api_key: str = ""

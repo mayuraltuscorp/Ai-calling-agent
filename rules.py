@@ -2,6 +2,8 @@
 
 stop_request()  "don't call me again" ends the call at once, whatever the model thinks.
 unsupported()   catches prices, promises and discounts that are not in facts.yaml.
+without_filler() removes "I see", "haan, samajh gayi" and the like from the start of a line.
+spoken_email()  understands an email address said or spelled on the phone.
 
 The Hindi patterns still need a review by a native speaker.
 """
@@ -80,7 +82,8 @@ _FINISHED = re.compile(r"\b(bye|that'?s all|that is all|nothing( else)?|no|nope|
 
 def is_finished(text: str) -> bool:
     """A short "no, that is all". Only meaningful after "Anything else?"."""
-    return len(text.split()) <= 7 and "?" not in text and bool(_FINISHED.search(normalise(text)))
+    clear = re.search(r"\b(bye|that'?s all|that is all|alvida)\b|बाय|बस इतना", normalise(text), re.I)
+    return len(text.split()) <= (12 if clear else 7) and not is_question(text) and bool(_FINISHED.search(normalise(text)))
 
 
 _DAYS = [re.compile(p, re.I) for p in (
@@ -100,6 +103,16 @@ def right_day(text: str, day: date, today: date) -> bool:
     if named:
         return day in named
     return day <= today + timedelta(days=14)
+
+
+_NO_NUMBER = re.compile(r"\b(hours?|minutes?|half|noon)\b|घंटे|घंटा|मिनट|दोपहर|\bdopahar\b|डेढ|ढाई", re.I)
+
+
+def names_the_hour(text: str, hour: int) -> bool:
+    """Was this hour really said? "Wednesday" alone must not become Wednesday at 10. "Quarter to five" is 4:45."""
+    clean = re.sub(r"\b(15|fifteen) ?(min\w*|मिनट)", "", normalise(text))
+    said = {float(number) for number, _ in _numbers(clean, every_word=True)}
+    return bool(said & {hour, hour % 12 or 12, (hour + 1) % 12 or 12} or _NO_NUMBER.search(clean))
 
 
 def names_a_time(text: str, asked_when: bool = False) -> bool:
@@ -139,7 +152,7 @@ _PROMISES = {
     "discount": r"discount|concession|special offer|डिस्काउंट|छूट",
     "guarantee": r"guarant\w*|गारंटी|गारन्टी|assur\w+|pakka|पक्का",
     "refund": r"refund\w*|money back|रिफंड|paisa wapas|पैसा वापस|पैसे वापस",
-    "free": r"\bfree\b|फ्री|मुफ्त|no extra cost",
+    "free": r"\bfree\b(?! up| time)|फ्री|मुफ्त|no extra cost",
     "results": r"\bdoubl\w+|\btripl\w+|दोगुन\w*|दुगन\w*|तिगुन\w*",
 }
 
@@ -189,3 +202,220 @@ def unsupported(line: str, facts: str, caller: str) -> str | None:
         if re.search(pattern, clean, re.I) and not re.search(pattern, facts, re.I):
             return name
     return None
+
+
+# ---- filler words ----------------------------------------------------------------------
+
+_FILLER = re.compile(
+    r"^(?:(?:that's |that is |very )?(?:great|good|nice|wonderful)(?: to (?:hear|know)(?: that)?)?|okay|ok|alright|great|right|sure|got it|i see|i understand|i get it|understood|i hear you|absolutely|of course"
+    r"|certainly|perfect|wonderful|excellent|good|nice|that makes sense|makes sense|fair enough|noted|well|so|hm+|um+|uh+|ah+|oh"
+    r"|thank(?:s| you)(?: for (?:sharing|telling me)(?: that| this)?)?"
+    r"|ha+n(?: ji)?|ji(?: ha+n)?|ac+h+a|the+k hai|(?:main |mai )?samajh (?:gayi|gai|sakti hoon|rahi hoon)|samajhti hoon|bilkul"
+    r"|हाँ(?: जी)?|हां(?: जी)?|जी(?: हाँ| हां)?|अच्छा|(?:जी,? )?ठीक है|(?:मैं )?समझ (?:गई|गयी|सकती हूँ|रही हूँ)|(?:मैं )?समझती हूँ|बिल्कुल|बिलकुल|धन्यवाद|हम्म|(?:बहुत )?(?:बढ़िया|बढ़िया|अच्छा|अच्छी बात है|खूब)|चलिए)"
+    r"(?:\s*[,.!\u0964\u2026\u2013-]+\s*|\s*$)", re.I)
+
+
+_HESITATION = set("so um uh hmm hm the a and well like but actually तो या और मतलब लेकिन वो अं उम हम्म".split())
+
+
+def only_hesitation(text: str) -> bool:
+    """"तो..." or "so, um": they are about to say something."""
+    words = re.sub(r"[^\w\s\u0900-\u0963]", " ", text.replace("[unclear]", " ").lower()).split()
+    return bool(words) and set(words) <= _HESITATION
+
+
+_PRICE = re.compile(r"\b(pric\w*|costs?|fees?|charges?)\b|शुल्क|फीस|फ़ीस|कीमत|क़ीमत|प्राइस", re.I)
+_TERMS = re.compile(r"discount|refund|guarantee|instal|emi\b|free|less|reduce|orientation|include|worth|too (?:high|much)|expensive|कम|महंग|वापस|किस्त|डिस्काउंट|फ्री", re.I)
+
+
+def about_our_price(sentence: str) -> bool:
+    return bool(_PRICE.search(sentence) or re.search(r"\bpay\b", sentence, re.I))
+
+
+def asks_the_price(text: str) -> bool:
+    return bool(_PRICE.search(text)) and not _TERMS.search(text) and len(text.split()) <= 14
+
+
+def asks_the_orientation_date(text: str) -> bool:
+    return bool(re.search(r"orientation|ओरिएंटेशन|ओरियंटेशन", text, re.I) and re.search(r"\b(when|date|dates|kab)\b|कब|तारीख|किस दिन", text, re.I)) \
+        and len(text.split()) <= 14
+
+
+def polish(line: str) -> str:
+    """The agent speaks as a woman, and a question starts a new sentence, so the voice pauses before it."""
+    line = re.sub(r"\s+", " ", line)
+    line = re.sub(r"(?<=[a-z]) (?=(?:What|How|Which|Would|Could|Do|Does|Is|Are|Can) (?:you|your|is|are|does|do|the|it|that|would|many|much|of)\b)", ". ", line)
+    line = line.replace("समझ गया", "समझ गई")
+    line = re.sub(r"(ता|रहा) (हूँ|हूं)", lambda m: {"ता": "ती", "रहा": "रही"}[m[1]] + " हूँ", line)
+    line = re.sub(r"(ूँ|ूं|ऊँ|ऊं)गा(?!\w)", r"\1गी", line)
+    return re.sub(r"(है|हैं|हूँ|हूं|ेंगे|ेगा|ेगी|सकूँ) (?=(?:क्या (?:आप|मैं|इस|ये|यह)|कृपया) )", "\\1\u0964 ", line)
+
+
+def without_filler(line: str) -> str:
+    before = None
+    while line != before:
+        before, line = line, _FILLER.sub("", line, count=1)
+    return line[:1].upper() + line[1:]
+
+
+# ---- email addresses -------------------------------------------------------------------
+
+_LETTERS = {word: letter for letter, words in {  # how speech to text writes the names of the letters
+    "a": "ए", "b": "be bee बी", "c": "see sea सी", "d": "dee डी", "e": "ई", "f": "eff एफ", "g": "gee जी", "h": "aitch एच",
+    "i": "eye आई", "j": "jay जे", "k": "kay के", "l": "el एल", "m": "em एम", "n": "en एन", "o": "oh ओ", "p": "pea पी",
+    "q": "queue cue क्यू", "r": "are ar आर", "s": "ess एस", "t": "tea tee टी", "u": "you यू", "v": "vee वी", "w": "डब्ल्यू",
+    "x": "ex एक्स", "y": "why वाई", "z": "zed zee जेड"}.items() for word in words.split()}
+_SAID = {word: sign for sign, words in {
+    "at": "ऐट एट अट", "dot": "डॉट डाट point period", "_": "underscore अंडरस्कोर", "-": "dash hyphen minus डैश", "gmail": "जीमेल जिमेल jimail",
+    "yahoo": "याहू", "hotmail": "हॉटमेल", "outlook": "आउटलुक", "com": "कॉम काम", "in": "इन", "co": "को", "the": "द", "rate": "रेट",
+    "double": "डबल", "0": "zero ज़ीरो जीरो", "1": "one वन", "2": "two टू", "3": "three थ्री", "4": "four फोर", "5": "five फाइव",
+    "6": "six सिक्स", "7": "seven सेवन", "8": "eight एट्थ", "9": "nine नाइन"}.items() for word in words.split()}
+_TENS = {"twenty": 2, "thirty": 3, "forty": 4, "fifty": 5, "sixty": 6, "seventy": 7, "eighty": 8, "ninety": 9}
+_MAILBOXES = {"gmail", "yahoo", "hotmail", "outlook", "rediffmail", "icloud"}
+_ENDINGS = {"com", "in", "co", "org", "net", "biz", "io", "ai", "edu", "gov", "info"}
+_NOT_IN_ADDRESS = set("is id email mail my its it's to on use hai hain mera meri yes yeah okay ok so sure send write no the address "
+                      "please that actually haan ye yeh and और है हैं मेरा मेरी पर तो हाँ हां ईमेल मेल आईडी यह ये नहीं".split())
+
+
+_CONSONANTS = dict(zip("कखगघचछजझटठडढणतथदधनपफबभमयरलवशषसह", (
+    "k kh g gh ch chh j jh t th d dh n t th d dh n p f b bh m y r l v sh sh s h").split()))
+_VOWELS = dict(zip("अआइईउऊएऐओऔऋािीुूेैोौृंँ", "a a i i u u e ai o au ri a i i u u e ai o au ri n n".split()))
+
+
+def _in_english_letters(word: str) -> str:
+    """Speech to text writes many names in Hindi letters: "राहुल" is rahul. The caller confirms the result."""
+    letters = ""
+    for i, sign in enumerate(word):
+        after = word[i + 1:i + 2]
+        letters += _CONSONANTS.get(sign, "" if sign == "\u094d" else _VOWELS.get(sign, sign))
+        if sign in _CONSONANTS and after and (after in _CONSONANTS or after in "अआइईउऊएऐओऔंँ"):
+            letters += "a"
+    return letters
+
+
+def _address_words(text: str) -> list[str]:
+    text = unicodedata.normalize("NFC", text.replace("[unclear]", " ")).replace("\u093c", "").lower()
+    text = re.sub(r"\bdouble (?:you|u)\b", "w", text).replace("@", " at ").replace(".", " dot ")
+    text = re.sub(r"([_-])", r" \1 ", re.sub(r"\be-mail\b", "email", text))
+    words = [_SAID.get(w, w) for w in re.sub(r"[,;:!?()\"\u0964]", " ", text).split()]
+    text = re.sub(r"\bat the rate(?: of)?\b", "at", " ".join(words))
+    text = re.sub(r"\bat(?: at)+\b", "at", text)
+    return re.sub(r"\bg mail\b", "gmail", text).split()
+
+
+def spoken_email(text: str) -> str | None:
+    """"rahul dot sharma at the rate gmail dot com" is rahul.sharma@gmail.com. None if it is not a whole address."""
+    words = _address_words(text)
+    for at in [i for i, word in enumerate(words) if word == "at"][::-1]:
+        domain, name, i = "", [], at + 1
+        while i < len(words) and words[i] != "dot" and len(name) < 12 and words[i - 1] not in _MAILBOXES:
+            name.append(_LETTERS.get(words[i], words[i]) if len(words[i]) == 1 else words[i])
+            i += 1
+        domain, mailbox = _in_english_letters("".join(name)), bool(name) and name[-1] in _MAILBOXES
+        endings = []
+        while i < len(words):
+            if words[i] == "dot" and i + 1 < len(words) and words[i + 1] in _ENDINGS:
+                endings.append(words[i + 1])
+                i += 2
+            elif mailbox and not endings and words[i] in _ENDINGS:
+                endings.append(words[i])
+                i += 1
+            else:
+                break
+        if not endings and mailbox:
+            endings = ["com"]
+        before = []
+        for word in reversed(words[:at]):
+            if word in _NOT_IN_ADDRESS:
+                break
+            before.insert(0, word)
+        spelled = sum(len(w) == 1 or w in _LETTERS for w in before) >= 2
+        user, i = "", 0
+        while i < len(before):
+            word, following = before[i], before[i + 1] if i + 1 < len(before) else ""
+            if word in ("double", "triple") and following:
+                user += (_LETTERS.get(following, following)) * (2 if word == "double" else 3)
+                i += 1
+            elif word in _TENS:
+                digit = following.isdigit() and len(following) == 1 and following != "0"
+                user += str(_TENS[word]) + (following if digit else "0")
+                i += digit
+            else:
+                user += "." if word == "dot" else _in_english_letters(_LETTERS.get(word, word) if spelled else word)
+            i += 1
+        address = f"{user.strip('.')}@{domain}.{'.'.join(endings)}"
+        if endings and re.fullmatch(r"[a-z0-9][a-z0-9._-]+@[a-z0-9][a-z0-9-]*(\.[a-z]+)+", address) and ".." not in address:
+            return address
+    return None
+
+
+def only_domain(text: str) -> str | None:
+    """"at gmail dot com" is gmail.com, when nothing was said before it."""
+    words = _address_words(text)
+    whole = spoken_email("xx " + " ".join(words)) if words[:1] == ["at"] else None
+    return whole.split("@")[1] if whole else None
+
+
+def looks_like_address(text: str) -> bool:
+    """An attempt to give an address, perhaps not understood or not finished."""
+    words = _address_words(text)
+    return bool({"dot", *_MAILBOXES} & set(words[:-1] if words and words[-1] == "dot" else words)
+                or (letters := sum(len(w) == 1 or w in _LETTERS for w in words)) >= 4 or letters >= 2 and letters == len(words))
+
+
+def spell(address: str) -> str:
+    """The way a person reads an address back on the phone."""
+    signs = {".": "dot", "_": "underscore", "-": "dash"}
+    user, domain = address.split("@")
+    return ", ".join(signs.get(c, c.upper()) for c in user) + ", at " + " ".join(re.split(r"\s", domain.replace(".", " dot ")))
+
+
+_NO = {"no", "nope", "nahi", "not", "wrong", "incorrect", "galat", "don't", "dont"}
+_YES = SHORT_YES | {"correct", "perfect", "exactly", "can", "sahi", "bilkul", "सही", "बिल्कुल", "बिलकुल", "करेक्ट"}
+
+_ASKS = set("what how why when who which where kya kaise kyun kaun kitna क्या कैसे क्यों कब कौन कौनसा कितना कितनी कहाँ कहां".split())
+_ENGLISH = set("the is i to what you my that for and are of it can do we but this how at be have not me".split())
+
+
+def script_language(text: str) -> str | None:
+    """"en" or "hi" when the words leave no doubt, else None. One stray "हम्म" does not make a sentence Hindi."""
+    words = text.lower().split()
+    hindi = sum(bool(re.search("[\u0900-\u097f]", word)) for word in words)
+    if hindi <= 1 and len(_ENGLISH & set(words)) >= 2:
+        return "en"
+    return "hi" if hindi >= 3 and hindi * 2 >= len(words) else None
+
+
+def has_english(text: str) -> bool:
+    return bool(_ENGLISH & set(text.lower().split()))
+
+
+def is_question(text: str) -> bool:
+    return "?" in text or bool(_ASKS & set(normalise(text).lower().split()))
+
+
+_PERSON = re.compile(r"\b(talk|speak|connect|meet|call)\b.{0,25}\b(person|someone|somebody|anyone|team|human|colleague|expert|mitul|rohan)\b"
+                     r"|(किसी|इंसान|team|मितुल|रोहन)\s.{0,12}baat", re.I)
+
+
+def program_named(text: str, by_position: bool = False) -> str | None:
+    """"ps_" or "bss_" if the caller names one of the programs. "The second one" counts right after the overview."""
+    first, second = r"productivity|प्रोडक्टिविटी|\b(?:ps|ph|p s)\b|पीएस|पी एस", r"scale|स्केल|\b(?:bss|b s s)\b|बीएसएस"
+    if by_position:
+        first, second = first + r"|\bfirst\b|पहला|पहले वाला|पहली", second + r"|\bsecond\b|दूसरा|दूसरे|दूसरी|\blatter\b"
+    found = [bool(re.search(pattern, unicodedata.normalize("NFC", text), re.I)) for pattern in (first, second)]
+    return None if found[0] == found[1] else "ps_" if found[0] else "bss_"
+
+
+def wants_a_person(text: str) -> bool:
+    return bool(_PERSON.search(normalise(text)))
+
+
+def says_no(text: str) -> bool:
+    words = normalise(text).lower().split()
+    return len(words) <= 8 and "?" not in text and bool(_NO & set(words)) and not _ASKS & set(words)
+
+
+def says_yes(text: str) -> bool:
+    words = normalise(text).lower().split()
+    return len(words) <= 8 and "?" not in text and bool(_YES & set(words)) and not (_NO | _ASKS | {"but"}) & set(words)

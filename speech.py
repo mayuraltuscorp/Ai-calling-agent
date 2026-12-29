@@ -47,7 +47,8 @@ def pcm_to_ulaw(data: bytes) -> bytes:
     return bytes(_TO_ULAW[s] for s in array("H", data))
 
 
-# Company names in the spelling the voice pronounces correctly, from a colleague's tests.
+# Company names in the spelling that Meera's voice pronounces correctly, from a colleague's tests. Nisha needs none.
+MEERA = "6uWzc4xFj31t4jNJUaED"
 SAY_AS = [(re.compile(rf"\b{word}\b", re.I), hindi) for word, hindi in (
     ("Altus Corp(oration)?", "ऐल्टस कॉर्प"), ("Altus", "ऐल्टस"))]
 
@@ -67,6 +68,7 @@ class Ears:
         self._waiting: deque[bytes] = deque(maxlen=150)  # audio that arrives while connecting
         self._parts: list[str] = []
         self._unclear = False
+        self.waiting = False  # words were heard, but the service has not ended the sentence yet
         self._answered = asyncio.Event()
         self._task = asyncio.create_task(self._run())
 
@@ -97,6 +99,9 @@ class Ears:
             data = json.loads(message)
             if data.get("type") == "error":
                 log.warning("speech to text error: %s", str(data)[:200])
+            if data.get("type") == "Results":
+                words = ((data.get("channel", {}).get("alternatives") or [{}])[0].get("transcript") or "").strip()
+                self.waiting = not data.get("speech_final") and (self.waiting or bool(words))
             if data.get("type") != "Results" or not (data.get("is_final") or data.get("speech_final")):
                 return
             best = (data.get("channel", {}).get("alternatives") or [{}])[0]
@@ -166,29 +171,39 @@ class Speech:
         return " ".join(found)
 
     async def speak(self, text: str) -> bytes:
-        """Sound for one sentence. Repeated lines are kept in memory."""
-        if text not in self._cache:
-            spoken = text
-            for pattern, replacement in SAY_AS:
-                spoken = pattern.sub(replacement, spoken)
-            for last_try in (False, True):  # one short network failure must not end the call
-                try:
-                    response = await self.client.post(
-                        f"https://api.plivo.com/v1/Account/{settings.plivo_auth_id}/TTS/",
+        return b"".join([sound async for sound in self.stream(text)])
+
+    async def stream(self, text: str):
+        """Sound for one sentence, in parts as they are made. Repeated lines are kept in memory."""
+        if text in self._cache:
+            yield self._cache[text]
+            return
+        spoken, given = text, 0
+        for pattern, replacement in SAY_AS if settings.plivo_voice_id == MEERA else ():
+            spoken = pattern.sub(replacement, spoken)
+        for last_try in (False, True):  # one short network failure must not end the call
+            sound = b""
+            try:
+                async with self.client.stream(
+                        "POST", f"https://api.plivo.com/v1/Account/{settings.plivo_auth_id}/TTS/",
                         json={"model_id": "koyal-v1", "voice_id": settings.plivo_voice_id, "text": spoken,
-                              "output_format": {"container": "raw", "encoding": "pcm_mulaw", "sample_rate": RATE}})
+                              "output_format": {"container": "raw", "encoding": "pcm_mulaw", "sample_rate": RATE}}) as response:
                     response.raise_for_status()
-                    break
-                except httpx.HTTPError as error:
-                    if last_try:
-                        status = getattr(getattr(error, "response", None), "status_code", "")
-                        raise SpeechError(f"text to speech failed: {type(error).__name__} {status}".strip()) from error
-            if not response.content:
-                raise SpeechError("text to speech failed: no sound came back")
-            if len(self._cache) >= 300:
-                self._cache.pop(next(iter(self._cache)))
-            self._cache[text] = ulaw_to_pcm(response.content)
-        return self._cache[text]
+                    async for part in response.aiter_bytes():
+                        sound += part
+                        if len(sound) > given:  # a second try continues where the first one stopped
+                            new, given = sound[given:], len(sound)
+                            yield ulaw_to_pcm(new)
+                break
+            except httpx.HTTPError as error:
+                if last_try:
+                    status = getattr(getattr(error, "response", None), "status_code", "")
+                    raise SpeechError(f"text to speech failed: {type(error).__name__} {status}".strip()) from error
+        if not sound:
+            raise SpeechError("text to speech failed: no sound came back")
+        if len(self._cache) >= 300:
+            self._cache.pop(next(iter(self._cache)))
+        self._cache[text] = ulaw_to_pcm(sound)
 
     async def close(self) -> None:
         await self.client.aclose()

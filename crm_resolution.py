@@ -6,7 +6,7 @@ A name that is not in that list is never used. If nothing fits, the resolution i
 import re
 import time
 
-from agent import ModelError, Models, redact
+from agent import ModelError, Models, readable, redact
 from config import settings
 
 TRIES, WAIT = 5, 12  # nobody is on the line any more, so it can wait for a model to be free
@@ -27,6 +27,9 @@ MEANINGS = {
     "dnd": "asked us not to contact them again",
     "junk lead": "wrong number, or not a real business lead; not for someone who only refused",
 }
+# Used only if no good model gives a usable answer: the outcomes that leave no doubt. The first name that the CRM has is taken.
+USUAL = {"meeting": ("scheduled", "interested"), "callback": ("call back",), "no_answer": ("ringing", "not answered"),
+         "opt_out": ("dnd", "do not call"), "wrong_number": ("junk lead",), "not_interested": ("not interested",)}
 STOP_NAME = re.compile(r"do ?n.?t (call|contact|disturb)|do not (call|contact|disturb)|\bdn[cd]\b", re.I)
 
 PROMPT = """A sales call by an AI assistant has ended. Choose the CRM activity resolution that a careful sales manager
@@ -50,7 +53,7 @@ def choose(result: dict, models: Models) -> tuple[str | None, str]:
     names = settings.resolutions
     if not names:
         return None, "CRM_RESOLUTIONS is empty in .env"
-    talk = "\n".join(f"{'AGENT' if t['speaker'] == 'agent' else 'PERSON'}: {t['text']}" for t in result["transcript"])
+    talk = "\n".join(f"{'AGENT' if t['speaker'] == 'agent' else 'PERSON'}: {readable(t)}" for t in result["transcript"])
     question = (f"Summary: {result['summary']}\nInterest: {result['interest']}\n"
                 f"Agreed follow-up: {result['follow_up_at'] or 'none'}\n\nTranscript:\n{talk[-6000:]}")
     words = " ".join(turn["text"] for turn in result["transcript"] if turn["speaker"] == "caller").split()
@@ -58,11 +61,15 @@ def choose(result: dict, models: Models) -> tuple[str | None, str]:
         names = [name for name in names if "interest" not in name.lower()]  # too little was said to show any
     if result["outcome"] not in ("opt_out", "wrong_number"):  # rules.py decides who asked us to stop, not this model
         names = [name for name in names if not STOP_NAME.search(name)]
+    if result["outcome"] != "wrong_number":  # a call that broke off says nothing about the lead
+        names = [name for name in names if "junk" not in name.lower()]
     if not result["follow_up_at"]:
         names = [name for name in names if name.lower() != "scheduled"]
     exact = {name.lower(): name for name in names}
     strong = models.names[:-1] or models.names  # the last model is a stopgap for live calls and judges poorly
-    for attempt in range(TRIES):
+    usual = next((exact[name] for name in USUAL.get(result["outcome"], ()) if name in exact), None)
+    tries = 2 if usual else TRIES
+    for attempt in range(tries):
         try:
             answer = models.ask(
                 PROMPT.format(names="\n".join(f"{name} ({MEANINGS[name.lower()]})" if name.lower() in MEANINGS else name for name in names), outcome=ENDED.get(result["outcome"], result["outcome"])),
@@ -71,9 +78,11 @@ def choose(result: dict, models: Models) -> tuple[str | None, str]:
             break
         except ModelError as error:
             problem = error
-            if attempt < TRIES - 1:
+            if attempt < tries - 1:
                 time.sleep(WAIT)
     else:
+        if usual:
+            return usual, f"{ENDED[result['outcome']].split('.')[0]}. (Set by rule, no model gave a usable answer.)"
         return None, f"no model gave a usable answer ({problem})"
     reason = str(answer.get("reason") or "")[:200]
     chosen = exact.get(answer["resolution"].strip().lower())

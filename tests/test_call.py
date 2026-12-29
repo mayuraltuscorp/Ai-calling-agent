@@ -1,6 +1,5 @@
 """Calling: who may be called, the routes Plivo uses, and the sound of a call with fake speech."""
 import asyncio
-import base64
 import json
 import math
 from array import array
@@ -16,7 +15,7 @@ from agent import IST
 from caller import NotCalled, PhoneCall, Plivo, why_not
 from config import normalise_phone, settings
 from conftest import plan
-from conversation import FRAME_BYTES, UNFINISHED, Conversation, Listener, sentences
+from conversation import FRAME_BYTES, UNFINISHED, Conversation, Listener, Piece, chunks, sentences
 from speech import Ears, Speech, SpeechError, pcm_to_ulaw, ulaw_to_pcm
 
 ME = "+919000000001"
@@ -148,8 +147,11 @@ class FakeSpeech:
         pass
 
     async def speak(self, text):
-        self.said.append(text)
         return LOUD * 5
+
+    async def stream(self, text):
+        self.said.append(text)
+        yield LOUD * 5
 
 
 class FakeSocket:
@@ -194,14 +196,14 @@ def talk(agent, words, during_thought=None):
 
 def test_a_whole_call(make_agent):
     agent = make_agent(plan(say="Five shops is a lot to run alone.", ask="What gets stuck?"), plan(action="goodbye"))
-    speech = talk(agent, ["I run five shops", "bye"])
+    speech = talk(agent, ["I run five shops", "bye", "no thanks, bye"])
     assert "AI assistant" in speech.said[0] and "Thank you for your time. Goodbye." in speech.said[-1]
     assert agent.outcome == "completed" and not agent.faults
 
 
 def test_words_said_while_thinking_are_included(make_agent):
     agent = make_agent(plan(), plan(), plan(action="goodbye"))
-    talk(agent, ["I run five shops", "bye"], during_thought="but the staff waits for me")
+    talk(agent, ["I run five shops", "bye", "no, bye"], during_thought="but the staff waits for me")
     assert agent.transcript[1]["text"] == "I run five shops but the staff waits for me"
 
 
@@ -249,3 +251,100 @@ def test_a_service_that_only_sends_errors_is_given_up():
             finally:
                 await ears.close()
     asyncio.run(go())
+
+
+def test_sound_is_played_while_the_rest_is_still_being_made():
+    async def go():
+        more = asyncio.Event()
+
+        class Slow:
+            async def stream(self, text):
+                yield b"\x01\x00" * 800 + b"\x02\x00" * 5
+                await more.wait()
+                yield b"\x02\x00" * 5
+        piece = Piece(Slow(), "Hello")
+        sound = chunks([piece])
+        first = await asyncio.wait_for(anext(sound), 1)
+        more.set()
+        return first, [part async for part in sound]
+    first, rest = asyncio.run(go())
+    assert first == b"\x01\x00" * 800 and rest == [b"\x02\x00" * 10 + b"\0" * (FRAME_BYTES - 20)]
+
+
+def test_a_voice_that_breaks_off_continues_where_it_stopped():
+    class Broken(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"\x10" * 100
+            raise httpx.ReadError("cut")
+
+    answers = [httpx.Response(200, stream=Broken()), httpx.Response(200, content=b"\x10" * 160)]
+
+    async def go():
+        speech = Speech(httpx.MockTransport(lambda request: answers.pop(0)))
+        try:
+            return await speech.speak("Hello")
+        finally:
+            await speech.close()
+    assert asyncio.run(go()) == ulaw_to_pcm(b"\x10" * 160)
+
+
+def test_the_words_before_a_quick_answer_are_not_an_interruption(make_agent):
+    async def go():
+        conversation = Conversation(FakeSocket(FakeSpeech(), []), "st", make_agent(), FakeSpeech(), 30)
+        conversation.listener.feed(LOUD * 50 + b"\0" * FRAME_BYTES * 25)  # one second of speech, half a second of quiet
+        assert conversation.listener.talking
+        conversation.listener.last_loud -= 0.5
+        saying = asyncio.create_task(conversation._say("Hello there."))
+        await asyncio.sleep(0.05)
+        assert not conversation.listener.talking
+        conversation.hung_up.set()
+        await saying
+    asyncio.run(go())
+
+
+def test_a_quiet_voice_in_the_room_does_not_keep_the_caller_talking():
+    from conversation import FRAME_BYTES, Listener
+    import array
+
+    def tone(level, frames):
+        return array.array("h", [level, -level] * (FRAME_BYTES // 4) * frames).tobytes()
+    listener = Listener()
+    assert not listener.feed(tone(4000, 50)) and listener.talking
+    before = listener.last_loud
+    assert listener.feed(tone(500, 40)) and listener.last_loud == before  # someone in the background
+    listener = Listener()
+    listener.feed(tone(500, 20))
+    assert listener.talking  # a caller who speaks softly is still heard
+
+
+def test_words_said_softly_after_a_loud_hello_are_passed_on():
+    from conversation import FRAME_BYTES, Listener
+    import array
+
+    def tone(level, frames):
+        return array.array("h", [level, -level] * (FRAME_BYTES // 4) * frames).tobytes()
+    listener = Listener()
+    listener.feed(tone(6000, 50) + tone(0, 40))
+    done = listener.feed(tone(500, 60) + tone(0, 40))
+    assert sum(map(len, done)) >= FRAME_BYTES * 60
+
+
+def test_silence_is_added_when_the_service_keeps_waiting():
+    from conversation import FRAME_BYTES, Conversation
+
+    class Ears:
+        waiting, got = True, []
+
+        async def feed(self, sound):
+            self.got.append(sound)
+
+    async def go():
+        talk = Conversation(None, "s", None, None, 60)
+        talk.ears, noise = Ears(), b"\x10\x00" * (FRAME_BYTES // 2)
+        await talk._to_ears(noise, [])
+        await talk._to_ears(noise, [b"sentence"])
+        talk.ears.waiting = False
+        await talk._to_ears(noise, [b"sentence"])
+        return talk.ears.got, noise
+    got, noise = asyncio.run(go())
+    assert [s == noise for s in got] == [True, True, False, True] and not any(got[2])  # the caller's sound always goes through

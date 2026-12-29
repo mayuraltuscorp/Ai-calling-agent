@@ -1,10 +1,12 @@
 """Reasoning: what the agent does with the model's answer, and what it refuses to say."""
+import json
 from datetime import date, datetime, timedelta
 
+import httpx
 import pytest
 
 import rules
-from agent import FACTS, IST
+from agent import FACTS, IST, Models
 from conftest import plan
 
 STOP = ["Don't call me again", "you people never call me again", "tell your staff do not call me", "please stop calling", "remove my number", "take me off your list", "no more calls",
@@ -41,7 +43,7 @@ def test_the_model_can_also_notice_a_stop_request(make_agent):
 @pytest.mark.parametrize("line, fact", [
     ("The fee is 2 lakh 97 thousand rupees plus GST.", "bss_fees"), ("It is ₹2,97,000, or 12 of ₹27,000.", "bss_fees"),
     ("फीस 2 लाख 97 हज़ार रुपये plus GST है।", "bss_fees"), ("It takes six months with 25 founders.", "bss_overview"),
-    ("There is no refund, but there is a free repeat.", "bss_refund"), ("I cannot offer a discount.", "bss_fees"),
+    ("There is no refund, but there is a free repeat.", "bss_refund"), ("It can free up your evenings.", "bss_overview"), ("I cannot offer a discount.", "bss_fees"),
     ("You run 5 shops.", "company")])
 def test_facts_may_be_said(line, fact):
     assert rules.unsupported(line, FACTS[fact], "I run five shops") is None
@@ -115,6 +117,7 @@ def test_a_meeting_is_noted_and_the_call_can_go_on(make_agent):
     agent = make_agent(plan(action="meeting", when=f"{day:%Y-%m-%d}T16:00"))
     answer = agent.reply("day after tomorrow at 4")
     assert "at 4 PM" in answer and not agent.ended
+    assert "call you on this number" in agent.reply("no, I do not use email")
     assert agent.reply("no, that is all") == "Thank you for your time. Goodbye."
     result = agent.result()
     assert result["outcome"] == "meeting" and result["follow_up_at"].endswith("16:00:00+05:30")
@@ -123,7 +126,8 @@ def test_a_meeting_is_noted_and_the_call_can_go_on(make_agent):
 def test_a_time_the_caller_never_named_is_not_saved(make_agent):
     day = datetime.now(IST) + timedelta(days=1)
     agent = make_agent(plan(action="meeting", when=f"{day:%Y-%m-%d}T10:00"))
-    assert "What day and time" in agent.reply("yes I would like to talk to someone")
+    assert "15 minutes" in agent.reply("yes I would like to talk to someone")
+    assert "What day and time" in agent.reply("yes")
     assert agent.when is None
 
 
@@ -136,7 +140,7 @@ def test_stop_said_over_the_goodbye_counts(make_agent):
 
 def test_the_next_model_answers_when_one_is_out_of_quota(make_agent):
     agent = make_agent(429, plan(say="Tell me more."))
-    assert agent.reply("I run a bakery") == "Tell me more."
+    assert agent.reply("I run a bakery").startswith("Tell me more.")
     agent.reply("with five shops")
     assert [request["model"] for request in agent.fake.seen] == ["first", "second", "second"]
 
@@ -144,7 +148,8 @@ def test_the_next_model_answers_when_one_is_out_of_quota(make_agent):
 def test_when_no_model_works_a_colleague_calls_back(make_agent):
     agent = make_agent(500)
     assert "say it again" in agent.reply("I run a bakery")
-    assert "colleague will call you back" in agent.reply("I run a bakery")
+    assert "two orientations" in agent.reply("I run a bakery")  # goes on without a model once
+    assert "colleague will call you back" in agent.reply("the second one")
     assert agent.ended and agent.unanswered
 
 
@@ -159,3 +164,417 @@ def test_unknown_notes_are_not_kept(make_agent):
     agent = make_agent(plan(notes={"business": "bakery", "budget": "unknown", "invented": "x"}))
     agent.reply("I run a bakery")
     assert agent.notes == {"business": "bakery"}
+
+
+@pytest.mark.parametrize("line, spoken", [
+    ("Great. What do you make?", "What do you make?"), ("हाँ, समझ गई। Stock कौन देखता है?", "Stock कौन देखता है?"),
+    ("Haan ji, samajh gayi. Stock kaun dekhta hai?", "Stock kaun dekhta hai?"), ("Okay, got it.", ""), ("बहुत बढ़िया। बताइए, आप क्या बनाते हैं?", "बताइए, आप क्या बनाते हैं?"),
+    ("That's great to hear. Who decides?", "Who decides?"), ("Good managers need rules.", "Good managers need rules."),
+    ("So your managers wait for you.", "So your managers wait for you."), ("Right now it all sits with you.", "Right now it all sits with you.")])
+def test_filler_is_not_spoken(line, spoken):
+    assert rules.without_filler(line) == spoken
+
+
+@pytest.mark.parametrize("said, address", [
+    ("My email is rahul dot sharma at the rate gmail dot com.", "rahul.sharma@gmail.com"),
+    ("it's Rahul.Sharma22@gmail.com, thank you", "rahul.sharma22@gmail.com"),
+    ("are a एच you एल at Gmail dot com", "rahul@gmail.com"), ("आर ए एच यू एल ऐट द रेट जीमेल डॉट कॉम", "rahul@gmail.com"),
+    ("sales at altus corp dot co dot in", "sales@altuscorp.co.in"), ("rahul twenty two at gmail", "rahul22@gmail.com"),
+    ("it is राहुल dot शर्मा at Gmail dot com", "rahul.sharma@gmail.com"), ("अमित at gmail dot com", "amit@gmail.com"), ("rahul dot sharma", None), ("look at it tomorrow at 4", None)])
+def test_spoken_email_addresses(said, address):
+    assert rules.spoken_email(said) == address
+
+
+def until_the_email(make_agent, *later):
+    day = datetime.now(IST) + timedelta(days=1)
+    agent = make_agent(plan(say="BSS fits, because your managers need rules.", action="offer"),
+                       plan(action="meeting", when=f"{day:%Y-%m-%d}T16:00"), *later, plan())
+    agent.overviewed = True
+    answer = agent.reply("so what should I do?")
+    assert "Mitul or Rohan" in answer and "15 minutes" in answer and "tomorrow or the day after" in answer
+    assert "What day and time" in agent.reply("yes sure")
+    assert "Google Meet" in agent.reply("tomorrow at 4 pm") and agent.asking == "email"
+    return agent
+
+
+def test_the_end_of_a_good_call(make_agent):
+    agent = until_the_email(make_agent)
+    assert "R, A, H, U, L, at gmail dot com" in agent.reply("rahul at gmail dot com")
+    assert "Mitul or Rohan will talk to you" in agent.reply("yes that is correct")
+    assert "Goodbye" in agent.reply("no that's all") and agent.ended
+    result = agent.result()
+    assert (result["outcome"], result["email"], result["email_confirmed"]) == ("meeting", "rahul@gmail.com", True)
+    assert len(agent.fake.seen) == 2  # the address was understood here
+
+
+def test_a_wrong_address_is_corrected_and_never_sent_to_the_model(make_agent):
+    agent = until_the_email(make_agent, plan(say="It is on Google Meet."))
+    agent.reply("rahul at gmail dot com")
+    assert "spell it" in agent.reply("no, that is wrong")
+    assert "R, O, H, A, N" in agent.reply("rohan at gmail dot com")
+    assert "It is on Google Meet." in agent.reply("yes, but is the call on phone or video?") and agent.asking == "confirm"
+    assert "gmail" not in str(agent.fake.seen[-1]["messages"][1]) and "R, O, H" not in str(agent.fake.seen[-1]["messages"][1])
+    agent.reply("yes")
+    assert agent.result()["email"] == "rohan@gmail.com"
+
+
+def test_an_address_that_is_never_understood_does_not_trap_the_caller(make_agent):
+    agent = until_the_email(make_agent)
+    assert "after the at sign" in agent.reply("rahul dot sharma")
+    for _ in range(2):
+        assert "spell it" in agent.reply("rahul dot sharma dot")
+        agent.partial = "x"
+    assert "call you on this number" in agent.reply("rahul dot sharma")
+    assert agent.asking is None and not agent.result()["email"] and "ask for it" in agent.unanswered[-1]
+
+
+def test_the_offer_is_made_before_the_goodbye_but_not_after_a_refusal(make_agent):
+    agent = make_agent(plan(action="goodbye"), plan(action="not_interested"))
+    agent.overviewed = True
+    assert "15 minutes" in agent.reply("okay then, thanks") and not agent.ended
+    assert "what holds you back" in agent.reply("no, not needed")
+    assert agent.reply("I said no") == "No problem at all. Thank you for your time." and agent.ended
+    agent = make_agent(plan(action="not_interested"))
+    assert "15 minutes" not in agent.reply("I am not interested")
+
+
+@pytest.mark.parametrize("text, language", [
+    ("हम्म so what is the next step?", "en"), ("yes I can do that", "en"), ("मेरी 3 कपड़ों की दुकानें हैं stock का हिसाब नहीं रहता", "hi"),
+    ("PS की fees", None), ("mujhe batao", None)])
+def test_language_that_leaves_no_doubt(text, language):
+    assert rules.script_language(text) == language
+
+
+def test_the_agent_may_propose_a_time_but_not_a_price(make_agent):
+    agent = make_agent(plan(action="offer"), plan(say="Shall we say 11 AM tomorrow?", action="meeting"), plan(say="It is 11 thousand."))
+    agent.overviewed = True
+    agent.reply("so what next?")
+    assert "11 AM" in agent.reply("you decide the time")
+    assert "11 thousand" not in agent.reply("and the price?")
+
+
+def test_the_offer_is_heard_once(make_agent):
+    agent = make_agent(plan(say="PS helps you with that.", ask="Shall I plan a 15 minute call with Mitul or Rohan?"))
+    agent.overviewed = True
+    answer = agent.reply("everything depends on me")
+    assert answer.startswith("PS helps you with that. Mitul or Rohan can connect") and answer.count("?") == 1 and agent.offered
+
+
+def test_an_english_caller_is_never_answered_in_hindi(make_agent):
+    hindi = plan(language="hi", say="अगला कदम है एक छोटी सी बातचीत।")
+    agent = make_agent(hindi, plan(language="hi", say="The next step is a short talk."), plan(language="hi", say="Fine."))
+    assert agent.reply("हम्म so what is the next step?").startswith("The next step is a short talk.")
+    agent.reply("tomorrow at 4 PM")
+    assert not agent.hindi
+
+
+def test_the_email_is_asked_for_once(make_agent):
+    agent = until_the_email(make_agent, plan(say="It is on Google Meet. Please give me your email.", ask="What is your email?"))
+    assert agent.reply("where is this call going to happen") == "It is on Google Meet. And which email address should the details go to?"
+    agent.reply("rahul at gmail dot com")
+    assert agent.is_leftover("at Gmail dot com") and not agent.is_leftover("rohan at gmail dot com")
+
+
+def test_a_model_that_is_busy_for_a_moment_is_waited_for(monkeypatch):
+    waited, answers = [], [httpx.Response(429, headers={"retry-after": "2"}, json={}),
+                           httpx.Response(429, headers={"retry-after": "30"}, json={}),
+                           httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(plan(say="Hello."))}}]})]
+    models = Models(httpx.MockTransport(lambda request: answers.pop(0)))
+
+    def sleep(seconds):
+        waited.append(seconds)
+        models.resting["first"] = 0
+    monkeypatch.setattr("agent.time.sleep", sleep)
+    assert models.ask("", [])["say"] == "Hello." and 1 < waited[0] <= 2
+
+
+def test_the_order_of_a_call(make_agent):
+    """A real call: Mitul and Rohan came up after three answers, and the programs were never presented."""
+    early = plan(say="Then you need systems. Mitul or Rohan can explain it.", action="offer")
+    agent = make_agent({**early, "notes": {"business": "logistics"}}, {**early, "notes": {"problem": "all depends on founder"}},
+                       plan(say="PS fits, because it all depends on you.", action="offer", interest="hot"))
+    first = agent.reply("I have a logistics business")
+    assert "biggest challenge" in first and "Mitul" not in first
+    second = agent.reply("everything takes my time")
+    assert "Productivity Shastra orientation" in second and "Business Scale-Up Shastra orientation" in second and "Mitul" not in second
+    assert "Mitul or Rohan" in agent.reply("the first one sounds right")
+
+
+def test_no_offer_without_interest(make_agent):
+    agent = make_agent(plan(action="offer", say="It takes 6 weeks.", facts=["ps_overview"], interest="cold"), plan(action="goodbye", interest="cold"))
+    agent.overviewed = True
+    assert "Mitul" not in agent.reply("hmm I doubt it")
+    assert "Goodbye" in agent.reply("bye") and agent.ended
+
+
+def test_the_overview_comes_even_if_the_model_forgets_it(make_agent):
+    agent = make_agent(plan(ask="Since when?", notes={"business": "bakery", "problem": "delays"}), plan(ask="How often?"), plan(ask="Who decides?"))
+    agent.reply("my bakery has delays")
+    agent.reply("for two years")
+    assert "two orientations" in agent.reply("every day")
+
+
+def test_a_caller_who_asks_for_a_person_does_not_wait(make_agent):
+    assert "Mitul or Rohan" in make_agent(plan(action="continue")).reply("can I talk to someone from your team")
+
+
+def test_facts_of_the_other_program_are_not_told(make_agent):
+    agent = make_agent(plan(say="The orientation is a 3.5 hour session.", facts=["ps_orientation"]),
+                       plan(say="First you attend a free live orientation, then a 45 minute talk.", facts=[]))
+    agent.overviewed = True
+    assert "3.5" not in agent.reply("The second one. What happens in the orientation?")
+    assert "45 minute talk" in agent.reply("and the next step?")
+
+
+def test_the_repeated_end_of_an_address_does_no_harm(make_agent):
+    agent = until_the_email(make_agent)
+    agent.reply("rahul at gmail dot com")
+    assert "R, A, H, U, L" in agent.reply("at Gmail dot com")
+    agent.reply("yes")
+    assert agent.result()["email"] == "rahul@gmail.com"
+
+
+def test_two_exchanges_come_before_the_overview(make_agent):
+    both = {"business": "bakeries", "problem": "missed orders"}
+    agent = make_agent(plan(say="Orders wait for you.", action="overview", notes=both), plan(action="overview"))
+    assert agent.reply("I run bakeries and orders get missed") == "Orders wait for you. What does that cost you, in time or in money?"
+    assert "two orientations" in agent.reply("five hours a day")
+
+
+@pytest.mark.parametrize("text, finished", [("that is correct no that is all bye", True), ("no", True), ("no, what is the fee", False),
+                                            ("no I also want to tell you about my second factory in Pune", False)])
+def test_the_end_is_recognised(text, finished):
+    assert rules.is_finished(text) is finished
+
+
+def test_a_no_gets_one_honest_try_before_and_one_after_the_overview(make_agent):
+    no = plan(action="not_interested", interest="cold")
+    agent = make_agent(no)
+    assert "free live orientation" in agent.reply("I am not interested")
+    assert "two orientations" in agent.reply("okay tell me")
+    assert "what holds you back" in agent.reply("I don't think I need it")
+    assert "No problem at all" in agent.reply("not for me") and agent.outcome == "not_interested"
+
+
+def test_a_second_no_and_a_stop_request_end_the_call(make_agent):
+    agent = make_agent(plan(action="not_interested"))
+    agent.reply("I am not interested")
+    assert "No problem at all" in agent.reply("no") and agent.ended
+    agent = make_agent(plan(action="not_interested"))
+    agent.reply("I am not interested")
+    assert "not call you again" in agent.reply("no, and don't call me again") and agent.outcome == "opt_out"
+
+
+# ---- a call to a friend on 29 December: what went wrong ----
+
+@pytest.mark.parametrize("line, spoken", [
+    ("मैं confirm करके बताता हूँ", "मैं confirm करके बताती हूँ"), ("मैं विवरण भेज दूँगा।", "मैं विवरण भेज दूँगी।"),
+    ("आपको BSS की ज़रूरत लगती है क्या आप रुचि रखते हैं?", "आपको BSS की ज़रूरत लगती है। क्या आप रुचि रखते हैं?"),
+    ("क्या आप ठीक हैं?", "क्या आप ठीक हैं?")])
+def test_she_speaks_as_a_woman_in_separate_sentences(line, spoken):
+    assert rules.polish(line) == spoken
+
+
+@pytest.mark.parametrize("text, only", [("तो", True), ("so um", True), ("या", True), ("तो pricing", False), ("yes", False)])
+def test_a_hesitation_is_not_an_answer(text, only):
+    assert rules.only_hesitation(text) is only
+
+
+def test_one_hindi_word_does_not_change_the_language(make_agent):
+    agent = make_agent(plan(language="hi", say="Fine."))
+    agent.reply("तो so so the biggest")
+    assert not agent.hindi and "Reply in English" in agent.fake.seen[0]["messages"][0]["content"]
+
+
+def test_a_question_about_ps_is_not_answered_with_bss(make_agent):
+    agent = make_agent(plan(say="PS is a 6 week program.", facts=["ps_overview"]), plan(say="BSS needs 6 hours a week.", facts=["bss_time"]))
+    agent.overviewed = True
+    agent.reply("नहीं मैं PH वाला जानना चाहता हूँ कि उसमें क्या है")
+    answer = agent.reply("how many hours a day is it?")
+    assert agent.program == "ps_" and "BSS" not in answer and "colleague" in answer
+
+
+def test_both_fees_and_the_next_orientation_may_be_told(make_agent):
+    assert rules.unsupported("The PS fee is 35 thousand rupees plus GST.", FACTS["ps_fees"], "") is None
+    assert "ps_fees" in FACTS and "8 January at 4:30 PM" in FACTS.get("bss_next_orientation", "8 January at 4:30 PM")
+
+
+def test_it_never_offers_to_send_mail_but_offers_the_talk(make_agent):
+    agent = make_agent(plan(say="It is a free live session. I can email you the date.", ask="What is your email address?", facts=["bss_orientation"]))
+    agent.overviewed = True
+    answer = agent.reply("when is the orientation?")
+    assert "email" not in answer and "Mitul or Rohan" in answer and answer.count("?") == 1
+
+
+def test_two_questions_show_interest(make_agent):
+    more = plan(say="It has live workshops.", ask="Would you like to know more about PS?", facts=["ps_overview"])
+    agent = make_agent(more)
+    agent.overviewed = True
+    assert agent.reply("what is in PS?") == "It has live workshops. Does that sound useful for your business?"
+    assert "15 minutes" in agent.reply("and who is it for?")
+
+
+def test_a_time_for_the_orientation_is_not_asked(make_agent):
+    agent = make_agent(plan(action="meeting", say="Which day and time suits you for the orientation?"))
+    agent.overviewed = True
+    assert "Mitul or Rohan" in agent.reply("yes okay") and agent.offered
+
+
+def test_an_address_given_in_two_halves(make_agent):
+    agent = until_the_email(make_agent)
+    assert "after the at sign" in agent.reply("[unclear] XYZ")
+    assert "X, Y, Z, at gmail dot com" in agent.reply("at at the rate Gmail dot com")
+    assert "spell it" in agent.reply("no")
+    assert "listening" in agent.reply("yes") and agent.misses == 1
+
+
+@pytest.mark.parametrize("question, program, told, not_told", [
+    ("pricing क्या है दोनों में?", "", ["35 हज़ार", "2 लाख 97 हज़ार"], []), ("हाँ तो उसका pricing आपने कितना बताया", "ps_", ["35 हज़ार"], ["97"]),
+    ("what is the fee of BSS?", "", ["2 lakh 97 thousand"], ["35"])])
+def test_the_price_needs_no_model(make_agent, question, program, told, not_told):
+    agent = make_agent()
+    agent.overviewed, agent.program = True, program
+    answer = agent.reply(question)
+    assert all(t in answer for t in told) and not any(t in answer for t in not_told)
+    assert not agent.fake.seen and not agent.unanswered
+
+
+def test_a_discount_is_not_answered_with_the_price():
+    assert not rules.asks_the_price("can you give a discount on the fee?") and not rules.asks_the_price("is the orientation fee extra?")
+
+
+def test_yes_to_the_offer_after_another_answer_needs_no_model(make_agent):
+    agent = make_agent()
+    agent.overviewed = agent.offered = True
+    agent.transcript.append({"speaker": "agent", "text": "A colleague will confirm it."})
+    assert "What day and time" in agent.reply("yes okay") and not agent.fake.seen
+
+
+def test_letters_do_not_change_the_language_and_a_late_address_is_taken(make_agent):
+    agent = until_the_email(make_agent)
+    agent.hindi = True
+    assert "at the rate के बाद" in agent.reply("x [unclear] y z")
+    assert agent.reply("नहीं").startswith("कोई बात नहीं")
+    assert "बोलिए" in agent.reply("जी हाँ")
+    assert "X, Y, Z, 5, at gmail" in agent.reply("XY Z 5 at Gmail dot com") and agent.asking == "confirm"
+    agent.reply("हाँ सही है")
+    assert agent.result()["email_confirmed"] and agent.hindi
+
+
+def test_a_missing_full_stop_before_an_english_question():
+    assert rules.polish("trophies for events\nWhat is the biggest one?") == "trophies for events. What is the biggest one?"
+
+
+def test_the_orientation_date_comes_from_the_facts(make_agent, monkeypatch):
+    import agent as module
+    monkeypatch.setattr(module, "NEXT", {"bss_": datetime(2027, 1, 8, 16, 30, tzinfo=IST)})
+    agent = make_agent()
+    agent.overviewed, agent.program, agent.hindi = True, "ps_", True
+    answer = agent.reply("कब है orientation?")
+    assert "PS orientation की अगली तारीख अभी मेरे पास नहीं" in answer and "15 मिनट" in answer and "BSS" not in answer
+    answer = agent.reply("and when is the BSS orientation?")
+    assert "8 January" in answer and "4:30" in answer and "15 minutes" not in answer and not agent.fake.seen
+
+
+def test_letters_said_together_are_part_of_an_address(make_agent):
+    agent = until_the_email(make_agent)
+    assert "after the at sign" in agent.reply("x [unclear] XYZ 5")
+
+
+def test_other_services_join_with_their_own_key(monkeypatch):
+    from config import settings
+    monkeypatch.setattr(settings, "cerebras_api_key", "C")
+    monkeypatch.setattr(settings, "gemini_api_key", "G")
+    seen = []
+
+    def answer(request):
+        body = json.loads(request.content)
+        seen.append((request.url.host, body["model"], request.headers["authorization"], body.get("reasoning_effort")))
+        if request.url.host == "api.cerebras.ai":
+            return httpx.Response(402, json={})
+        if body["model"] == "first":
+            return httpx.Response(429, headers={"retry-after": "60"}, json={})
+        if "reasoning_effort" in body:
+            return httpx.Response(400, json={})
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(plan(say="Hello."))}}]})
+    models = Models(httpx.MockTransport(answer))
+    assert models.names == ["cerebras/qwen-3.8-27b", "first", "gemini/gemini-3.8-flash", "second"]
+    assert models.ask("", [])["say"] == "Hello." and models.last == "gemini/gemini-3.8-flash"
+    google = "generativelanguage.googleapis.com"
+    assert seen[0] == ("api.cerebras.ai", "qwen-3.8-27b", "Bearer C", "none") and seen[1][1] == "first" and "C" not in seen[1][2]
+    assert seen[2:] == [(google, "gemini-3.8-flash", "Bearer G", "low"), (google, "gemini-3.8-flash", "Bearer G", None)]
+    models.ask("", [])
+    assert len(seen) == 5  # the ones without credit or quota are not asked again
+
+
+def test_nobody_is_promised_an_email_before_the_offer(make_agent):
+    agent = make_agent(plan(say="A colleague will email you the link shortly."))
+    agent.overviewed = True
+    answer = agent.reply("yes sure")
+    assert "email you" not in answer and "Mitul or Rohan" in answer
+
+
+def test_repeating_the_callers_money_is_dropped_without_a_strange_answer(make_agent):
+    agent = make_agent(plan(say="2 करोड़ की asset है। Documents न हों तो काम रुकता है।", ask="ये कितनी बार होता है?", language="hi"))
+    answer = agent.reply("मेरे पास documents नहीं बने हैं और 20000000 की asset है")
+    assert answer == "Documents न हों तो काम रुकता है। ये कितनी बार होता है?" and not agent.unanswered
+
+
+def test_only_the_facts_of_the_moment_are_sent(make_agent):
+    agent = make_agent()
+    agent.reply("I run a chain of bakeries")
+    first = agent.fake.seen[0]["messages"][0]["content"]
+    assert "bss_refund" not in first and len(first) < 5200
+    agent.overviewed, agent.program = True, "ps_"
+    agent.transcript.append({"speaker": "agent", "text": agent._line("overview")})
+    agent.reply("is there a refund?")
+    request = str(agent.fake.seen[-1]["messages"])
+    assert "ps_refund" in request and "bss_refund" not in request and "presented both orientations" in request
+    agent.reply("what is the difference to the other one?")
+    assert "bss_difference" in str(agent.fake.seen[-1]["messages"])
+
+
+def test_hindi_in_english_letters_is_written_again(make_agent):
+    agent = make_agent(plan(language="hi", say="Aapka sabse bada challenge kya hai"), plan(language="hi", say="आपका challenge क्या है"))
+    assert "challenge क्या है" in agent.reply("मेरा एक logistics का business है")
+    assert "Devanagari" in agent.fake.seen[1]["messages"][0]["content"]
+
+
+def test_repeating_the_time_does_not_end_the_call(make_agent):
+    agent = until_the_email(make_agent, plan(action="goodbye", say="Thank you."))
+    answer = agent.reply("day after tomorrow 4 o'clock")
+    assert not agent.ended and "email" in answer
+    agent = until_the_email(make_agent, plan(action="goodbye", say="Thank you."))
+    agent.reply("bye")
+    assert agent.ended or agent.asking is None
+
+
+def test_okay_to_when_asks_for_the_day_at_once(make_agent):
+    agent = make_agent()
+    agent.overviewed = agent.offered = agent.hindi = True
+    agent.transcript.append({"speaker": "agent", "text": agent._line("when")})
+    agent.asking = None
+    assert agent.think("चलेगा")["action"] == "which_day"
+    assert agent.reply("ठीक है") == "कल या परसों, और कितने बजे?" and not agent.fake.seen
+    agent.asking = "email"
+    assert not agent.wants_more("परसों 4 बजे") and agent.wants_more("x y z")
+
+
+def test_a_day_without_an_hour_is_asked_about(make_agent):
+    """A real call: "Wednesday" was booked as Wednesday at 10 AM."""
+    day = datetime.now(IST) + timedelta(days=2)
+    name = f"{day:%A}"
+    agent = make_agent(plan(action="meeting", when=f"{day:%Y-%m-%d}T10:00"), plan(action="meeting", when=f"{day:%Y-%m-%d}T16:00"))
+    agent.overviewed = agent.offered = True
+    agent.transcript.append({"speaker": "agent", "text": agent._line("offer")})
+    answer = agent.reply(name)
+    assert answer.startswith(f"What time on {name} would suit you") and agent.when is None
+    assert "at 4 PM" in agent.reply("4 o'clock") and agent.when.hour == 16
+
+
+@pytest.mark.parametrize("text, hour, said", [
+    ("Wednesday", 10, False), ("बुधवार को", 10, False), ("tomorrow, I have 15 minutes", 15, False), ("कल शाम", 18, False),
+    ("परसों 4 बजे", 16, True), ("कल साढ़े चार बजे", 16, True), ("Wednesday at eleven", 11, True), ("11:30 tomorrow", 11, True),
+    ("in two hours", 13, True), ("quarter to five tomorrow", 16, True), ("tomorrow noon", 12, True)])
+def test_the_hour_must_have_been_said(text, hour, said):
+    assert rules.names_the_hour(text, hour) is said

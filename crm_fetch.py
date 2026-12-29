@@ -13,6 +13,7 @@ from urllib.parse import quote
 import httpx
 
 from config import normalise_phone, settings
+from crm_resolution import STOP_NAME
 
 PAGE = 100  # the API's maximum
 DO_NOT_CALL = "DO NOT CALL"
@@ -70,7 +71,7 @@ class CRM:
     def standing(self, lead: dict) -> str:
         """"fresh", "due", "later", "handled" or "blocked". Needs a lead from lead(), which has the resolution."""
         activities = self.activities(lead["id"])
-        if any((item.get("note") or "").startswith(DO_NOT_CALL) for item in activities):
+        if STOP_NAME.search(lead["resolution"] or "") or any((item.get("note") or "").startswith(DO_NOT_CALL) for item in activities):
             return "blocked"
         our_calls = [moment(item.get("created_at")) for item in activities if CALL_MARK in (item.get("note") or "")]
         if lead["next_follow_up_at"]:
@@ -97,10 +98,10 @@ class CRM:
             raise CRMError("no lead that may be called is fresh or due for a follow-up")
         return {**min(due, key=lambda lead: moment(lead["next_follow_up_at"])), "standing": "due"}
 
-    def chosen_lead(self, lead_id: str) -> dict:
+    def chosen_lead(self, lead_id: str, practice: bool = False) -> dict:
         lead = self.lead(lead_id)
         standing = self.standing(lead)
-        if standing == "blocked":
+        if standing == "blocked" and not practice:  # in practice the lead's own phone never rings
             raise CRMError("this lead asked not to be called again")
         return {**lead, "standing": standing}
 
@@ -123,7 +124,7 @@ def path(lead_id: str) -> str:
 def to_lead(raw: dict) -> dict:
     product, stage = raw.get("product") or {}, raw.get("stage")
     return {"id": raw["id"], "name": " ".join(filter(None, (raw.get("first_name"), raw.get("last_name")))),
-            "phone": raw.get("phone"), "product": product.get("name") or product.get("code"),
+            "phone": raw.get("phone"), "email": raw.get("email"), "product": product.get("name") or product.get("code"),
             "stage": stage.get("name") if isinstance(stage, dict) else stage,  # a list gives an object
             "resolution": raw.get("resolution"), "next_follow_up_at": raw.get("next_follow_up_at"),
             "created_at": raw.get("created_at"), "custom_data": raw.get("custom_data") or {}}
