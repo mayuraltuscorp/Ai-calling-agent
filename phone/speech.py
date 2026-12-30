@@ -66,8 +66,9 @@ class Ears:
     were far quieter than the caller are left out. The sound itself is never changed: that would harm the caller's words."""
 
     UNSURE = 0.5  # below this the words are passed on marked as unclear
-    ROOM = 0.3  # a word below this part of the caller's loudness is somebody else
-    ROOM_UNSURE = 0.5  # the same for a word that the service is not sure of
+    # Measured with real speakers: within a sentence they often drop to a third of their loudness.
+    ROOM = 0.25  # a word below this part of the caller's loudness is somebody else
+    ROOM_UNSURE = 0.4  # the same for a word that the service is not sure of
     FRAME = RATE // 50  # 20 ms
     MAX_FAILURES = 4
 
@@ -154,12 +155,11 @@ class Ears:
         loud = [level >= self.caller * (self.ROOM if float(w.get("confidence") or 1) >= self.UNSURE else self.ROOM_UNSURE)
                 for level, w in zip(levels, words)]
         if any(loud) and typical < self.caller:
-            self.caller += (typical - self.caller) * 0.1
+            self.caller += (typical - self.caller) * 0.3
         self.usual = self.caller if any(loud) else self.usual
 
-        def beside(i: int, j: int) -> bool:  # a soft "a" or "is" inside the caller's sentence
-            return 0 <= j < len(words) and loud[j] and words[max(i, j)]["start"] - words[min(i, j)]["end"] < 0.25
-        kept = [w for i, w in enumerate(words) if loud[i] or beside(i, i - 1) or beside(i, i + 1)]
+        surely = [w for w, near in zip(words, loud) if near]  # soft words right beside these are the caller's too
+        kept = [w for w in words if any(max(w["start"] - s["end"], s["start"] - w["end"]) < 0.3 for s in surely)]
         if len(kept) == len(words):
             return text, sure
         self.left_out += len(words) - len(kept)

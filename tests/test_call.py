@@ -146,7 +146,14 @@ def test_other_people_in_the_room_are_left_out():
 
 def test_an_uncertain_word_must_be_nearly_as_loud_as_the_caller():
     caller = [("yes", 4000, .9), ("please", 4000, .9)]
-    assert heard(caller, [("हाँ", 1600, .3)], [("sure", 1600, .8)], [("हाँ", 3000, .4)])[0] == ["yes please", "sure", "हाँ"]
+    assert heard(caller, [("हाँ", 1200, .3)], [("sure", 1600, .8)], [("हाँ", 3000, .4)])[0] == ["yes please", "sure", "हाँ"]
+
+
+def test_a_caller_who_gets_softer_keeps_their_words():
+    loud = [("business", 6700, .9), ("run", 6500, .9), ("for", 6600, .9)]
+    softer = [("logistics", 2100, .9), ("and", 600, .4), ("supply", 1900, .9), ("chain", 1800, .8), ("management", 1200, .9)]
+    assert heard(loud, softer, softer) == (["business run for"] + ["logistics and supply chain management"] * 2, 0)
+    assert heard(loud, softer, [("madam", 700, .9), ("meeting", 800, .9)])[0] == ["business run for", "logistics and supply chain management"]
 
 
 def voices(*parts):
@@ -161,8 +168,11 @@ def test_the_caller_is_told_from_a_colleague():
     assert listener.strong > 0.7 and not listener.only_others
     listener.last_strong -= 1
     listener.feed(voices(*[(1200, 0.4), (2000, 0.02)] * 5))  # single sounds may be as loud
-    listener.last_strong -= 1
-    assert listener.talking and listener.strong < 0.12 and listener.only_others
+    assert listener.talking and listener.strong < 0.12
+    listener.last_strong = time.monotonic() - 0.7
+    assert not listener.only_others  # the caller may only have become softer within the sentence
+    listener.last_strong -= 0.5
+    assert listener.only_others
 
 
 @pytest.mark.parametrize("others, least, most", [(True, 0, 0.3), (False, 1.2, 1.7)])

@@ -113,7 +113,8 @@ class Listener:
 
     @property
     def only_others(self) -> bool:
-        return self.strong < 0.12 and time.monotonic() - self.last_strong > 0.5
+        """The caller stopped, and somebody else goes on. A whole second, because people get softer within a sentence."""
+        return self.strong < 0.12 and time.monotonic() - self.last_strong > 1.0
 
     def feed(self, data: bytes) -> list[bytes]:
         """Add sound; returns any utterances that just finished."""
