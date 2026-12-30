@@ -880,3 +880,28 @@ def test_a_question_about_the_time_is_no_claim(line):
 def test_free_is_still_checked_as_a_price():
     assert rules.unsupported("The program is free for you.", FACTS["ps_fees"], "")
     assert rules.unsupported("You get a free session.", FACTS["ps_fees"], "")
+
+
+def test_the_charges_for_these_sessions(make_agent):
+    """A real call: the orientations had just been presented, and the fees of the programs were given twice."""
+    from brain.agent import KNOWLEDGE
+    agent = make_agent()
+    agent.overviewed = True
+    program, orientation = (" ".join(line[0] for line in KNOWLEDGE[table].values()) for table in ("spoken_fees", "spoken_orientation_fees"))
+    assert orientation in agent.reply("I am not sure, but what are the charges for these sessions?")
+    assert program in agent.reply("and what are the fees of the programs?")
+    assert orientation in agent.reply("I am asking you what are the 4 Charges for these")
+    assert not agent.fake.seen
+
+
+def test_the_price_of_one_program_asked_again_stays_that_price(make_agent):
+    agent = make_agent()
+    agent.overviewed = True
+    agent.reply("what are the fees?")
+    assert "2 lakh 97 thousand" in agent.reply("sorry, what is the fee of BSS?")
+
+
+def test_no_time_is_called_booked_before_there_is_one(make_agent):
+    agent = make_agent(plan(action="meeting", language="hi", say="मैं आपके लिए 15 मिनट का समय बुक कर लेती हूँ।", ask="आप किस दिन और किस समय उपलब्ध हैं?"))
+    agent.overviewed = agent.offered = True
+    assert agent.reply("[unclear] चलिए बात करते हैं") == "आप किस दिन और किस समय उपलब्ध हैं?" and agent.outcome == "meeting"

@@ -255,8 +255,8 @@ def asks_the_price(text: str) -> bool:
 
 
 def asks_the_orientation_price(text: str) -> bool:
-    """Not "the fee after the orientation": that is the program."""
-    return bool(re.search(r"orientation|ओरिएंटेशन|ओरियंटेशन", text, re.I) and len(text.split()) <= 14 and (
+    """Not "the fee after the orientation": that is the program. "These sessions" are the orientations we just presented."""
+    return bool(re.search(r"orientation|\bsessions?\b|सेशन|ओरिएंटेशन|ओरियंटेशन", text, re.I) and len(text.split()) <= 14 and (
         _PRICE.search(text) or re.search(r"\b(free|paid|pay|how much|kitne)\b|फ्री|मुफ्त|कितने (का|की|में)|कितना (पैसा|लगे)|पैसे", text, re.I))
         and not re.search(r"\b(after|program|i am free|i'm free)\b|के बाद", text, re.I))
 

@@ -277,7 +277,8 @@ class Agent:
         stop = rules.stop_request(text)
         if stop:
             return {"action": stop, "say": ""}
-        if rules.asks_the_orientation_price(text):  # one costs money and the other does not, so it is not left to a model
+        again_price = rules.asks_the_price(text) and not rules.program_named(text) and self._fees(text) in self._last_line()  # they meant the other price
+        if rules.asks_the_orientation_price(text) or again_price:  # one costs money and the other does not, so it is not left to a model
             return {"action": "continue", "say": self._fees(text, "spoken_orientation_fees"), "facts": ["ps_orientation", "bss_orientation"]}
         if rules.asks_our_areas(text):  # a model named the caller's own trade as ours
             hindi = self._in_hindi(text)
@@ -539,6 +540,7 @@ class Agent:
             action = "continue" if self.when else "meeting"
         if action in ("callback", "meeting"):
             self.outcome = action
+            say = without(BOOKED, say)
             if when and when != self.when:
                 self.when = when
                 answered = say if "?" in text else ""
