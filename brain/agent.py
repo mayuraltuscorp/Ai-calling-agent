@@ -41,7 +41,8 @@ SPEAKING
 - "say": react to the substance. Answer what they asked, all of it, or give the insight behind their problem. At most 2 short sentences.
   Do not parrot their words or amounts of money. Never begin with filler such as "I see", "got it", "great", "okay", "achha", "समझ गई".
 - "ask": one short question that moves on, or "". Questions belong only here. Never ask what they already told you or repeat a question.
-  If they answered an open question with only "yes", offer two concrete examples to choose from.
+  If they answered an open question with only "yes", offer two concrete examples to choose from. If they did not answer it, ask again
+  kindly: never say that you are waiting or that they did not answer.
 - Short everyday words. Reply in the caller's language: simple Indian English, or everyday Hindi. Hindi words are always written in
   Devanagari, only English words in English letters: "आपका सबसे बड़ा challenge क्या है?", never "Aapka sabse bada challenge kya hai?".
   Say "आप", and speak as a woman (करती हूँ). You do not know the caller's gender: say "आप करते हैं", never "आप करती हैं".
@@ -313,6 +314,8 @@ class Agent:
         if not again and language and (roman or any(
                 rules.script_language(str(plan.get(part) or "")) not in (None, language) for part in ("say", "ask"))):
             return self.think(text, f"\n\nWrite \"say\" and \"ask\" in {'Hindi, in Devanagari letters,' if language == 'hi' else 'English'} only.", again=True)
+        if not again and plan.get("action") == "goodbye" and rules.is_question(text) and not re.search(r"\bbye\b|\bthank|धन्यवाद", text, re.I):
+            return self.think(text, '\n\nThey asked a question, so the call is not over: answer it, with action "continue".', again=True)
         if not again and self._asked_before(plan.get("ask")):
             return self.think(text, f"\n\nYou already asked: {plan['ask']} Do not ask it again in any wording. "
                                     "Offer concrete examples to choose from, or move on.", again=True)
@@ -433,7 +436,7 @@ class Agent:
             return self.line(action)
 
         when = self._time(plan.get("when")) if rules.names_a_time(
-            re.sub(r"\b(15|fifteen) ?(min\w*|मिनट)", "", text), asked_when=re.search(r"\btime\b|समय", self._last_line())) else None
+            re.sub(r"\b(15|fifteen) ?(min\w*|मिनट)", "", text), asked_when=re.search(r"\btime\b|\b(which|what) day\b|समय|दिन", self._last_line(), re.I)) else None
         if when and not self._hour_was_said(when, plan["when"], text):
             day = datetime.fromisoformat(plan["when"])
             when = None
@@ -487,7 +490,8 @@ class Agent:
                 else:
                     asked = [s for s in SENTENCES.split(f"{say} {ask}") if "?" in s and (
                         rules.names_a_time(s) or re.search(r"time|what day|which day|when|समय|बजे|दिन|कब", s, re.I))]
-                    say = " ".join(s for s in SENTENCES.split(say) if "?" not in s)
+                    # A time that was not accepted must not sound as if it was noted.
+                    say = " ".join(s for s in SENTENCES.split(say) if "?" not in s and not (plan.get("when") and rules.names_a_time(s, True)))
                     ask = asked[0] if asked and not PROGRAM.search(asked[0]) else self._line("when")
         if action == "offer":
             self.offered = True
@@ -544,7 +548,7 @@ class Agent:
 
     def _step(self) -> str:
         if self.when:
-            return "a time is agreed. Answer what they ask, then end the call."
+            return 'a time is agreed. If they ask something, answer it with action "continue". Only when they ask nothing more: "goodbye".'
         if "objection" in self.persuaded and not self.offered:
             return ("They were asked what holds them back. Answer that one point honestly from FACTS, in at most two sentences, and ask "
                     "whether that changes anything. If they still say no, use not_interested.")

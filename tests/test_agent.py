@@ -77,7 +77,7 @@ def test_the_fee_of_one_program_is_not_said_about_the_other(make_agent):
 
 
 @pytest.mark.parametrize("text, asked, named", [
-    ("I run a chain of 5 bakeries", False, False), ("we work 10 hours", False, False), ("If I pay today", False, False), ("day after around 4", False, True),
+    ("I run a chain of 5 bakeries", False, False), ("we work 10 hours", False, False), ("If I pay today", False, False), ("I would prefer it now today", True, True), ("आज ही", True, True), ("day after around 4", False, True),
     ("कल शाम को पाँच बजे", False, True), ("4 is fine", True, True), ("4 is fine", False, False), ("call me in 2 hours", False, True)])
 def test_what_counts_as_a_time(text, asked, named):
     assert rules.names_a_time(text, asked) is named
@@ -85,7 +85,7 @@ def test_what_counts_as_a_time(text, asked, named):
 
 @pytest.mark.parametrize("text, day, right", [
     ("day after around 4", 30, True), ("tomorrow I travel, day after at 4", 30, True), ("day after around 4", 31, False),
-    ("कल शाम को पाँच बजे", 29, True), ("कल शाम को पाँच बजे", 30, False), ("Wednesday at 4", 30, True),
+    ("कल शाम को पाँच बजे", 29, True), ("कल शाम को पाँच बजे", 30, False), ("Wednesday at 4", 30, True), ("today at 5", 28, True), ("आज शाम को", 28, True), ("Monday at 5", 28, True), ("Tuesday at 5", 28, False),
     ("बुधवार को", 31, False), ("in the evening", 28, True), ("परसों", 30, True)])
 def test_the_day_must_match_the_words(text, day, right):
     monday = date(2026, 12, 28)
@@ -557,6 +557,36 @@ def test_okay_to_when_asks_for_the_day_at_once(make_agent):
     assert agent.reply("ठीक है") == "कल या परसों, और कितने बजे?" and not agent.fake.seen
     agent.asking = "email"
     assert not agent.wants_more("परसों 4 बजे") and agent.wants_more("x y z")
+
+
+def test_today_is_an_answer_to_which_day(make_agent, monkeypatch):
+    now = datetime(2026, 12, 30, 14, 20, tzinfo=IST)  # a Wednesday
+    monkeypatch.setattr("brain.agent.datetime", type("Now", (datetime,), {"now": classmethod(lambda cls, zone=None: now)}))
+    for words in ("I would prefer it now today", "the day would be Wednesday"):
+        agent = make_agent(plan(action="meeting", say="5 o'clock works.", ask="Which day would you like?"),
+                           plan(action="meeting", say="5 pm today works.", when="2026-12-30T17:00"))
+        agent.overviewed = agent.offered = True
+        agent.reply("at 5 o'clock")
+        said = agent.reply(words)
+        assert agent.when == datetime(2026, 12, 30, 17, tzinfo=IST) and "Wednesday 30 December at 5 PM" in said
+
+
+def test_a_time_that_was_not_accepted_does_not_sound_noted(make_agent):
+    day = datetime.now(IST) + timedelta(days=30)
+    agent = make_agent(plan(action="meeting", say="5 pm on that day is noted.", when=f"{day:%Y-%m-%d}T17:00"))
+    agent.overviewed = agent.offered = True
+    said = agent.reply("tomorrow at 5 pm")
+    assert agent.when is None and "noted" not in said and said.count("?") == 1
+
+
+def test_a_last_question_is_answered_before_the_goodbye(make_agent):
+    agent = make_agent(plan(action="goodbye", say="Goodbye."), plan(say="It covers how the founder can delegate."))
+    agent.overviewed = agent.offered = True
+    agent.when, agent.outcome = datetime.now(IST) + timedelta(days=1), "meeting"
+    assert "delegate" in agent.reply("What exactly would be covered in the orientation?") and not agent.ended
+    agent = make_agent(plan(action="goodbye"))
+    agent.reply("That is what I wanted to know, thank you, bye")
+    assert agent.ended and len(agent.fake.seen) == 1
 
 
 def test_a_day_without_an_hour_is_asked_about(make_agent):

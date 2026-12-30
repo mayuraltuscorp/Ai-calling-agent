@@ -101,10 +101,17 @@ _DAYS = [re.compile(p, re.I) for p in (
     r"\bsunday|\b(ravi|it)vaa?r|रविवार")]
 
 
+_TODAY = re.compile(r"\b(today|aaj)\b", re.I)
+
+
 def right_day(text: str, day: date, today: date) -> bool:
     """Does the day the model understood match the words? "Day after at 4" must not become next month."""
     clean = normalise(text)
-    named = {today + timedelta(days=(i - today.weekday()) % 7 or 7) for i, p in enumerate(_DAYS) if p.search(clean)}
+    if day == today and _TODAY.search(clean):
+        return True
+    named = {today + timedelta(days=(i - today.weekday()) % 7) for i, p in enumerate(_DAYS) if p.search(clean)}
+    if today in named:  # "Wednesday" said on a Wednesday can mean both
+        named.add(today + timedelta(days=7))
     if re.search(r"\bday after\b|\bparso\b", clean, re.I):
         named.add(today + timedelta(days=2))
     if re.search(r"(?<!after )\btomorrow\b|\bkal\b", clean, re.I):
@@ -125,9 +132,9 @@ def names_the_hour(text: str, hour: int) -> bool:
 
 
 def names_a_time(text: str, asked_when: bool = False) -> bool:
-    """A follow-up is saved only if the caller really named a day or time. "4" counts if we just asked when."""
+    """A follow-up is saved only if the caller really named a day or time. "4" and "today" count if we just asked when."""
     clean = normalise(text)
-    return bool(_TIME.search(clean) or asked_when and _numbers(clean, every_word=True))
+    return bool(_TIME.search(clean) or asked_when and (_numbers(clean, every_word=True) or _TODAY.search(clean)))
 
 
 def stop_request(raw: str) -> str | None:
