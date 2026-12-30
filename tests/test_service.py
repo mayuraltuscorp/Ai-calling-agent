@@ -260,3 +260,149 @@ def test_a_single_call_after_a_run_shows_no_run(button, crm, three):
     button.post("/api/call", json={"lead_id": "b", "agreed": True})
     state = wait_for(button, "finished")
     assert state["run"] is None and state["lead_id"] == "b"
+
+
+# ---- every sales executive with a button of their own ----
+
+@pytest.fixture
+def two(monkeypatch, crm):
+    """Asha owns a1 and a2, Ravi owns r1 and r2."""
+    monkeypatch.setattr(settings, "call_all_leads", True)
+    monkeypatch.setattr(settings, "live_allowed_numbers", "")
+    crm.leads = [lead("a1", 9, phone="9000000011", assigned_to="asha"), lead("a2", 8, phone="9000000012", assigned_to="asha"),
+                 lead("r1", 7, phone="9000000021", assigned_to="ravi"), lead("r2", 6, phone="9000000022", assigned_to="ravi")]
+
+
+def start(button, user, *lead_ids):
+    return button.post("/api/run", json={"agreed": True, "user": user, "lead_ids": list(lead_ids)})
+
+
+def state_of(button, user, *stages):
+    for _ in range(300):
+        state = button.get("/api/state", params={"user": user}).json()
+        if state["stage"] in stages or not stages:
+            return state
+        time.sleep(0.01)
+    raise AssertionError(state)
+
+
+def test_two_executives_take_turns_on_one_line(button, crm, two):
+    crm.leads.append(lead("a3", 5, phone="9000000013", assigned_to="asha"))
+    button.hold.clear()
+    assert start(button, "asha", "a1", "a2", "a3").status_code == 200
+    assert state_of(button, "asha", "talking")["lead_id"] == "a1"
+    assert start(button, "ravi", "r1", "r2").status_code == 200  # nobody is refused
+    waits = state_of(button, "ravi", "waiting")
+    assert waits["ahead"] == 1 and len(button.rung) == 1
+    assert start(button, "asha", "a1").status_code == 409  # but one run each
+    button.hold.set()
+    asha, ravi = state_of(button, "asha", "finished"), state_of(button, "ravi", "finished")
+    assert [c["lead_id"] for c in asha["run"]["calls"]] == ["a1", "a2", "a3"] and [c["lead_id"] for c in ravi["run"]["calls"]] == ["r1", "r2"]
+    assert [phone[-2:] for phone in button.rung] == ["11", "12", "21", "13", "22"]  # Ravi's first turn is used to look up the leads
+
+
+def test_two_calls_never_run_at_once(button, crm, two, monkeypatch):
+    talk, now, most = main.PhoneCall.run, [], []
+
+    async def counted(self, phone, base_url):
+        now.append(phone)
+        most.append(len(now))
+        try:
+            await talk(self, phone, base_url)
+        finally:
+            now.remove(phone)
+    monkeypatch.setattr(main.PhoneCall, "run", counted)
+    start(button, "asha", "a1", "a2")
+    start(button, "ravi", "r1", "r2")
+    state_of(button, "asha", "finished"), state_of(button, "ravi", "finished")
+    assert most == [1, 1, 1, 1]
+
+
+def test_nobody_calls_the_leads_of_a_colleague(button, crm, two):
+    start(button, "asha", "a1", "r1", "gone")
+    run = state_of(button, "asha", "finished")["run"]
+    assert [c["lead_id"] for c in run["calls"]] == ["a1"] and run["left_out"] == {"assigned to somebody else": 1, "not found in the CRM": 1}
+    crm.leads[3]["resolution"] = "DND"  # not told to a colleague either
+    button.post("/api/call", json={"agreed": True, "user": "asha", "lead_id": "r2"})
+    state = state_of(button, "asha", "failed")
+    assert state["problem"] == "This lead is assigned to somebody else." and not state["name"] and len(button.rung) == 1
+
+
+def test_a_lead_that_moved_to_a_colleague_during_the_run_is_not_called(button, crm, two):
+    button.hold.clear()
+    start(button, "asha", "a1", "a2")
+    state_of(button, "asha", "talking")
+    crm.leads[1]["assigned_to"] = "ravi"
+    button.hold.set()
+    calls = state_of(button, "asha", "finished")["run"]["calls"]
+    assert "changed in the CRM" in calls[1]["problem"] and len(button.rung) == 1
+
+
+def test_nobody_sees_or_stops_the_calls_of_a_colleague(button, crm, two):
+    button.hold.clear()
+    start(button, "asha", "a1", "a2")
+    state_of(button, "asha", "talking")
+    for other in ("ravi", ""):
+        state = state_of(button, other)
+        assert state["stage"] == "idle" and not state["talk"] and not state["name"] and state["run"] is None
+        assert button.post("/api/stop", json={"user": other}).status_code == 409 and button.post("/api/end", json={"user": other}).status_code == 409
+    assert button.post("/api/stop", json={"user": "asha"}).status_code == 200
+    button.hold.set()
+    assert "as asked" in state_of(button, "asha", "finished")["run"]["ended"] and len(button.rung) == 1
+
+
+def test_who_waits_can_change_their_mind(button, crm, two):
+    button.hold.clear()
+    start(button, "asha", "a1")
+    state_of(button, "asha", "talking")
+    button.post("/api/call", json={"agreed": True, "user": "ravi", "lead_id": "r1"})
+    state_of(button, "ravi", "waiting")
+    assert button.post("/api/stop", json={"user": "ravi"}).status_code == 200
+    button.hold.set()
+    assert state_of(button, "ravi", "failed")["problem"] == "Stopped before the call." and len(button.rung) == 1
+
+
+def test_an_executive_has_to_choose_the_leads(button, crm, two):
+    assert button.post("/api/run", json={"agreed": True, "user": "asha"}).status_code == 422
+    assert start(button, "asha").status_code == 422
+    assert button.post("/api/run", json={"user": "asha", "lead_ids": ["a1"]}).status_code == 400 and not button.rung
+
+
+def test_do_not_call_on_another_lead_of_the_same_person_counts(button, crm, two):
+    crm.leads.append(lead("other", 1, phone="+91 90000 00011", assigned_to="ravi", resolution="DND"))
+    start(button, "asha", "a1", "a2")
+    run = state_of(button, "asha", "finished")["run"]
+    assert [c["lead_id"] for c in run["calls"]] == ["a2"] and run["left_out"] == {"do not call": 1}
+
+
+def test_it_is_kept_who_started_the_call(button, crm, two):
+    import json
+    start(button, "ravi", "r1")
+    state_of(button, "ravi", "finished")
+    assert json.loads(next(button.saved.glob("*.json")).read_text(encoding="utf-8"))["started_by"] == "ravi"
+
+
+def test_a_failed_call_leaves_the_line_to_the_next_one(button, crm, two, monkeypatch):
+    talk = main.PhoneCall.run
+
+    async def breaks(self, phone, base_url):
+        if phone.endswith("11"):
+            raise RuntimeError("something unexpected")
+        await talk(self, phone, base_url)
+    monkeypatch.setattr(main.PhoneCall, "run", breaks)
+    start(button, "asha", "a1")
+    start(button, "ravi", "r1")
+    assert "RuntimeError" in state_of(button, "asha", "failed")["problem"]
+    assert state_of(button, "ravi", "finished")["run"]["called"] == 1
+
+
+def test_closing_the_program_saves_the_call_and_starts_no_other(button, crm, two):
+    button.hold.clear()
+    start(button, "asha", "a1", "a2")
+    state_of(button, "asha", "talking")
+    start(button, "ravi", "r1")
+    state_of(button, "ravi", "waiting")
+    threading.Timer(0.3, button.hold.set).start()
+    button.__exit__(None, None, None)
+    assert len(button.rung) == 1 and len(crm.notes) == 1
+    button.__enter__()

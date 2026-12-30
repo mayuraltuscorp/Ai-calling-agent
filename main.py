@@ -19,6 +19,7 @@ import logging
 import signal
 import sys
 import time
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -61,6 +62,11 @@ class Terminal:
     def __init__(self):
         self.agreed = self.stopping = False  # agreed: asked once for the whole list. stopping: no call after this one
         self.problem, self.result = "", None  # of the call that runs now, or the last one
+        self.user = ""  # the CRM user who started the calls. Empty: nobody in particular
+
+    def turn(self):
+        """Held while the phone line is used. In the terminal nobody else waits for it."""
+        return nullcontext()
 
     def say(self, text: str) -> None:
         print(text)
@@ -197,7 +203,7 @@ async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool,
     finally:
         await speech.close()
         await plivo.client.aclose()
-    desk.finished(await asyncio.to_thread(finish, phone, crm, agent, phone_call))
+    desk.finished(await asyncio.to_thread(finish, phone, crm, agent, phone_call, started_by=desk.user))
     return 0
 
 
@@ -206,11 +212,12 @@ def may_ring() -> list[str] | None:
     return None if settings.call_all_leads else settings.allowed_numbers
 
 
-async def call_all(crm: CRM, desk: Terminal, most: int | None = None) -> str:
-    """Calls everyone who is waiting, one after another, and updates each lead. Returns why it ended.
+async def call_all(crm: CRM, desk: Terminal, most: int | None = None, chosen: list[str] | None = None) -> str:
+    """Calls everyone who is waiting, one after another, and updates each lead. Returns why it ended. chosen: only these lead ids.
     One call that cannot start is passed over; after two in a row something general is wrong, and it stops."""
-    held = await asyncio.to_thread(send_unsent, crm)
-    leads, left_out = await asyncio.to_thread(crm.waiting, may_ring(), blocked_numbers())
+    async with desk.turn():  # else the result of a colleague's call that is being saved now could be sent twice
+        held = await asyncio.to_thread(send_unsent, crm)
+        leads, left_out = await asyncio.to_thread(crm.waiting, may_ring(), blocked_numbers(), chosen, desk.user)
     leads = [lead for lead in leads if lead["id"] not in held][:most]  # the CRM does not know yet that held were called
     if held:
         left_out["called, but the CRM has not taken the result"] = len(held)
@@ -218,22 +225,23 @@ async def call_all(crm: CRM, desk: Terminal, most: int | None = None) -> str:
         return "Nothing was called." if leads else "Nobody is waiting for a call."
     desk.agreed, called, failed = True, 0, 0
     for listed in leads:
-        reasons = why_not(normalise_phone(listed["phone"]))  # calling hours end, for example
-        if desk.stopping or reasons:
-            return f"Stopped after {called} of {len(leads)} calls: {'; '.join(reasons) or 'as asked'}."
-        desk.next(listed)
-        started = False
-        try:
-            lead = await asyncio.to_thread(crm.current, listed["id"])  # somebody may have changed it since
-            if lead["standing"] in CALL_NOW:
-                lead = await asyncio.to_thread(crm.remember, lead)
-                started = await call(normalise_phone(lead["phone"]), crm, lead, False, desk) == 0
-            else:
-                desk.say("Not called: the lead was changed in the CRM meanwhile")
-                started = None
-        except CRMError as error:
-            desk.say(f"Not called: the CRM did not answer: {error}")
-        desk.over()
+        async with desk.turn():
+            reasons = why_not(normalise_phone(listed["phone"]))  # calling hours end, for example
+            if desk.stopping or reasons:
+                return f"Stopped after {called} of {len(leads)} calls: {'; '.join(reasons) or 'as asked'}."
+            desk.next(listed)
+            started = False
+            try:
+                lead = await asyncio.to_thread(crm.current, listed["id"])  # somebody may have changed it since
+                if lead["standing"] in CALL_NOW and desk.user in ("", lead["assigned_to"]):
+                    lead = await asyncio.to_thread(crm.remember, lead)
+                    started = await call(normalise_phone(lead["phone"]), crm, lead, False, desk) == 0
+                else:
+                    desk.say("Not called: the lead was changed in the CRM meanwhile")
+                    started = None
+            except CRMError as error:
+                desk.say(f"Not called: the CRM did not answer: {error}")
+            desk.over()
         called += bool(started)
         failed = failed + 1 if started is False else 0
         if failed == 2:
@@ -271,7 +279,7 @@ def try_again(result: dict, lead: dict, now: datetime) -> None:
     result["retry"] = f"Try again on {later:%d %b at %H:%M}."
 
 
-def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall, practice: bool = False) -> dict:
+def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall, practice: bool = False, started_by: str = "") -> dict:
     """Keep the result on this computer first, then update the CRM. "saved" says how that went."""
     if agent.outcome in ("opt_out", "wrong_number") and not practice:
         block_number(phone)
@@ -279,7 +287,7 @@ def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall, pra
     while (file := CALLS / f"{now:%Y-%m-%d-%H%M%S}.json").exists():
         now += timedelta(seconds=1)
     result = {"call_id": f"call-{now:%Y%m%d-%H%M%S}", "called_at": now.isoformat(timespec="seconds"),
-              **agent.result(), "seconds": phone_call.seconds, "timings": phone_call.timings}
+              **({"started_by": started_by} if started_by else {}), **agent.result(), "seconds": phone_call.seconds, "timings": phone_call.timings}
     if crm:
         try_again(result, agent.lead, now)
         result["in_crm"] = False

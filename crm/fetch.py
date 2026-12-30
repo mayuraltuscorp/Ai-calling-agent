@@ -95,24 +95,35 @@ class CRM:
             return "handled" if our_calls and max(our_calls) >= follow_up else "due"
         return "handled" if lead["resolution"] or our_calls else "fresh"
 
-    def waiting(self, phones: list[str] | None, blocked: set[str] = frozenset()) -> tuple[list[dict], dict[str, int]]:
+    def waiting(self, phones: list[str] | None, blocked: set[str] = frozenset(), chosen: list[str] | None = None,
+                owner: str = "") -> tuple[list[dict], dict[str, int]]:
         """Everyone to call now, in order, and how many are left out for which reason.
-        phones limits the choice to these numbers; None allows every lead."""
-        listed, left_out = [], Counter()
-        for lead in self.newest_first():
+        phones limits the choice to these numbers; None allows every lead. chosen: only these lead ids.
+        owner: only leads that the CRM has assigned to this user, whatever was chosen."""
+        listed, others, left_out = [], [], Counter()
+        everyone = self.newest_first()
+        if missing := len(set(chosen or ()) - {lead["id"] for lead in everyone}):
+            left_out["not found in the CRM"] = missing
+        for lead in everyone:
             phone = normalise_phone(lead["phone"])
-            if phone and (phones is None or phone in phones):
+            if chosen is not None and lead["id"] not in chosen:
+                others.append(lead)
+            elif phone and (phones is None or phone in phones):
                 listed.append(lead)
             else:
                 left_out["not in LIVE_ALLOWED_NUMBERS" if phone else "no Indian mobile number"] += 1
+        numbers = {normalise_phone(lead["phone"]) for lead in listed}
+        others = [lead for lead in others if normalise_phone(lead["phone"]) in numbers]  # the same people on leads that were not chosen
         with ThreadPoolExecutor(4) as pool:
-            leads = list(pool.map(lambda lead: self.current(lead["id"]), listed))
+            leads, others = (list(pool.map(lambda lead: self.current(lead["id"]), some)) for some in (listed, others))
         # One person can be on several leads: a "do not call" on one counts for all, and nobody is called twice.
-        stop = set(blocked) | {normalise_phone(lead["phone"]) for lead in leads if lead["standing"] == "blocked"}
+        stop = set(blocked) | {normalise_phone(lead["phone"]) for lead in (*leads, *others) if lead["standing"] == "blocked"}
         fresh, due, taken = [], [], set()
         for lead in leads:
             phone, standing = normalise_phone(lead["phone"]), lead["standing"]
-            if phone in stop:
+            if owner and lead["assigned_to"] != owner:
+                left_out["assigned to somebody else"] += 1
+            elif phone in stop:
                 left_out[LEFT_OUT["blocked"]] += 1
             elif standing not in CALL_NOW:
                 left_out[LEFT_OUT[standing]] += 1
@@ -168,7 +179,7 @@ def to_lead(raw: dict) -> dict:
             "phone": raw.get("phone"), "email": raw.get("email"), "product": product.get("name") or product.get("code"),
             "stage": stage.get("name") if isinstance(stage, dict) else stage,  # a list gives an object
             "resolution": raw.get("resolution"), "next_follow_up_at": raw.get("next_follow_up_at"),
-            "created_at": raw.get("created_at"), "custom_data": raw.get("custom_data") or {},
+            "assigned_to": raw.get("assigned_to"), "created_at": raw.get("created_at"), "custom_data": raw.get("custom_data") or {},
             "company": known(raw, "company_name"), "business": known(raw, "nature_of_business"), "introducer": known(raw, "introducer_name")}
 
 

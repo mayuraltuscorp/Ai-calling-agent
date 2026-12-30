@@ -100,6 +100,7 @@ Every call is saved in `calls/` with its transcript. That folder is private and 
 ## Connect the CRM
 
 The CRM starts the agent through a small API: one request calls every waiting lead, another shows how it is going.
+One agent serves the whole team: every sales executive can have a button for their own leads, and they share the phone line.
 Everything the developer of the CRM needs is in **[docs/api.md](docs/api.md)**.
 
 To move from the test CRM to the real one, change the `CRM_...` lines in `.env`. The code stays the same.

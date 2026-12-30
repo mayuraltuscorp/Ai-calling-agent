@@ -5,6 +5,7 @@ agent does the rest: it reads the leads from the CRM, calls them one after anoth
 
 - [Start the program](#start-the-program)
 - [Requests](#requests)
+- [A button for every sales executive](#a-button-for-every-sales-executive)
 - [What the state looks like](#what-the-state-looks-like)
 - [Example](#example)
 - [What the CRM must offer](#what-the-crm-must-offer)
@@ -37,6 +38,8 @@ browser, or everyone who opens the page can read the key. The CRM decides who ma
 | `POST /api/end` | | Hangs up the call that is running. A run goes on with the next lead |
 | `GET /api/state` | | What is happening now. Ask every 2 seconds while a call runs |
 
+Every request can also carry `"user"`, and `run` can carry `"lead_ids"`. See the next section.
+
 `agreed` states that these people agreed to an AI call that is transcribed. Without it nothing is called.
 
 `run` and `call` answer `{"ok": true}` at once and work in the background. Errors come as `{"detail": "..."}`:
@@ -45,15 +48,42 @@ browser, or everyone who opens the page can read the key. The CRM decides who ma
 |---|---|
 | 400 | `agreed` is missing |
 | 401 | Wrong or missing key |
-| 409 | A call is already running, or there is nothing to stop or to end |
-| 422 | The body is not right, for example no `lead_id` |
+| 409 | This user already has a call or a run, or there is nothing to stop or to end |
+| 422 | The body is not right, for example no `lead_id`, or a `user` without `lead_ids` |
 | 502 | The CRM did not answer |
+
+## A button for every sales executive
+
+One agent serves the whole team. Each executive starts it from their own list of leads and only sees their own calls.
+
+1. The executive ticks leads in the CRM, or chooses all of their own, and presses the button.
+2. The CRM's server sends the id of the **logged-in user** and the chosen leads:
+
+   ```
+   POST /api/run    {"agreed": true, "user": "2f4db0ec-...", "lead_ids": ["1cc89a84-...", "077ff99e-..."]}
+   ```
+
+3. While it runs, the CRM shows `GET /api/state?user=2f4db0ec-...`.
+4. `POST /api/stop` and `POST /api/end` with `{"user": "2f4db0ec-..."}` act on this user's calls only.
+
+What to know:
+
+- **`user`** is the id that the lead has in `assigned_to`. Take it from the login session on the server. If the browser could send
+  it, one executive could act as another.
+- **Only their own leads are called.** The agent looks up `assigned_to` itself and leaves out everyone else's leads.
+- **`lead_ids`** may hold up to 500 leads, also ones that are not due. The agent [picks who is called](#which-leads-are-called) and
+  says in `left_out` why the others are not. To call a handled lead again, use `POST /api/call`, which takes `user` too.
+- **There is one phone line.** When several people start, nobody is refused: they take turns, call by call. Whoever waits has the
+  stage `waiting`, and `ahead` says how many calls come first. A call takes about 4 minutes.
+- **The key in `CRM_API_KEY` must read and write the leads of everyone** who gets a button. A key that is bound to one user only
+  reaches that person's leads. An admin can create a key by service.
+- Without `user`, everything works for the whole list of the key, as described above.
 
 ## What the state looks like
 
 ```json
 {
-  "stage": "talking",
+  "stage": "talking", "ahead": 0,
   "lead_id": "1cc89a84-...", "name": "Asha Sharma",
   "step": "Ringing...",
   "problem": "",
@@ -67,7 +97,7 @@ browser, or everyone who opens the page can read the key. The CRM decides who ma
 }
 ```
 
-- `stage` is `idle`, `preparing`, `ringing`, `talking`, `saving`, `finished` or `failed`. The reason is in `problem`.
+- `stage` is `idle`, `waiting` (for the line), `preparing`, `ringing`, `talking`, `saving`, `finished` or `failed`. The reason is in `problem`.
 - `result` belongs to the last call: `outcome`, `interest`, `summary`, `resolution`, `follow_up_at`, `email`,
   `email_confirmed`, `seconds`, and `saved`, which says what was written to the CRM.
 - `run` is `null` for a single call. `ended` says how the run ended, for example `Done: 12 of 12 called.`
@@ -127,6 +157,7 @@ answered. These names are not sent to the AI provider.
 Fresh leads first, the newest at the top. Then leads whose follow-up is due. Everyone else is left out:
 
 - marked DND or "do not call", on any lead with the same phone number
+- assigned to somebody else, if the request names a `user`
 - a follow-up that is later, or a meeting with a colleague (resolution "Scheduled")
 - handled already
 - no Indian mobile number, or the same phone number as another lead

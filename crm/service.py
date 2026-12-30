@@ -3,7 +3,8 @@
     python -m crm.service      then send requests to http://127.0.0.1:8000
 
 A call from here takes the same steps as "python main.py --all" or "--crm": the same checks, the same rules on who may be
-called, the same agent. One call runs at a time. Only who knows AGENT_KEY can use it.
+called, the same agent. Every CRM user has a run and a state of their own. All of them share one phone line and take
+turns, call by call. Only who knows AGENT_KEY can use it.
 """
 import asyncio
 import logging
@@ -36,11 +37,22 @@ def knows_the_key(request: Request) -> None:
         raise HTTPException(401, "Wrong or missing key.")
 
 
-class Desk(main.Terminal):
-    """What runs now, or what ran last: one call, or a run through every lead that is waiting."""
+class Office:
+    """Everybody who starts calls. The lock lets them in one by one, in the order they came."""
 
     def __init__(self):
+        self.line, self.queue, self.desks = asyncio.Lock(), [], {}
+
+    def desk(self, user: str) -> "Desk":
+        return self.desks.get(user) or Desk(self, user)
+
+
+class Desk(main.Terminal):
+    """What one CRM user runs now, or ran last: one call, or a run through leads that are waiting."""
+
+    def __init__(self, office: Office, user: str):
         super().__init__()
+        self.office, self.user = office, user
         self.task: asyncio.Task | None = None
         self.run: dict | None = None
         self.clear()
@@ -52,6 +64,23 @@ class Desk(main.Terminal):
     @property
     def busy(self) -> bool:
         return self.task is not None and not self.task.done()
+
+    @property
+    def ahead(self) -> int:
+        """How many calls of others come first."""
+        return self.office.queue.index(self) + 1 if self in self.office.queue else 0
+
+    @asynccontextmanager
+    async def turn(self):
+        self.office.queue.append(self)
+        try:
+            await self.office.line.acquire()
+        finally:
+            self.office.queue.remove(self)
+        try:
+            yield
+        finally:
+            self.office.line.release()
 
     # ---- what main.py tells the person who started it ----
 
@@ -83,6 +112,7 @@ class Desk(main.Terminal):
         if self.busy:
             raise HTTPException(409, "A call is already running.")
         self.stopping = False
+        self.office.desks[self.user] = self
         self.task = asyncio.create_task(self._guard(work))
 
     def start_one(self, lead_id: str) -> None:
@@ -90,8 +120,8 @@ class Desk(main.Terminal):
         self.run = None
         self.clear(lead_id)
 
-    def start_all(self, most: int | None) -> None:
-        self.start(self._all)
+    def start_all(self, most: int | None, chosen: list[str] | None) -> None:
+        self.start(lambda: self._all(chosen))
         self.run = {"most": most, "total": 0, "called": 0, "left_out": {}, "calls": [], "ended": ""}
         self.clear()
 
@@ -107,22 +137,31 @@ class Desk(main.Terminal):
             self.run["ended"] = f"Stopped: {self.problem}"
 
     async def _one(self) -> None:
-        crm = CRM()
-        lead = await asyncio.to_thread(lambda: crm.remember(crm.chosen_lead(self.lead_id)))
-        self.name, phone = lead["name"] or "", normalise_phone(lead["phone"])
-        reasons = why_not(phone)
-        if reasons:
-            self.problem = "; ".join(reasons)
-        elif await main.call(phone, crm, lead, False, self) != 0:
-            self.problem = self.problem or "The call did not start."
+        async with self.turn():
+            if self.stopping:
+                self.problem = "Stopped before the call."
+                return
+            crm = CRM()
+            if self.user and (await asyncio.to_thread(crm.lead, self.lead_id))["assigned_to"] != self.user:
+                self.problem = "This lead is assigned to somebody else."
+                return
+            lead = await asyncio.to_thread(lambda: crm.remember(crm.chosen_lead(self.lead_id)))
+            self.name, phone = lead["name"] or "", normalise_phone(lead["phone"])
+            reasons = why_not(phone)
+            if reasons:
+                self.problem = "; ".join(reasons)
+            elif await main.call(phone, crm, lead, False, self) != 0:
+                self.problem = self.problem or "The call did not start."
 
-    async def _all(self) -> None:
-        self.run["ended"] = await main.call_all(CRM(), self, self.run["most"])
+    async def _all(self, chosen: list[str] | None) -> None:
+        self.run["ended"] = await main.call_all(CRM(), self, self.run["most"], chosen)
 
     def stage(self) -> str:
         if not self.task:
             return "idle"
         if self.busy:
+            if self.ahead:
+                return "waiting"
             if not self.phone_call:
                 return "preparing"
             if self.phone_call.done.is_set():
@@ -140,7 +179,7 @@ class Desk(main.Terminal):
     def state(self) -> dict:
         answered = self.phone_call and self.phone_call.streaming
         talk = list(self.phone_call.agent.transcript) if answered else []
-        return {"stage": self.stage(), "lead_id": self.lead_id, "name": self.name, "step": self.step, "problem": self.problem,
+        return {"stage": self.stage(), "ahead": self.ahead, "lead_id": self.lead_id, "name": self.name, "step": self.step, "problem": self.problem,
                 "talk": [{"speaker": turn["speaker"], "text": turn["text"]} for turn in talk], "result": self.outcome(),
                 "run": self.run and {**self.run, "stopping": self.busy and self.stopping}}
 
@@ -151,26 +190,33 @@ def who_is_waiting() -> dict:
                          "follow_up_at": lead["next_follow_up_at"]} for lead in leads], "left_out": left_out}
 
 
-class One(BaseModel):
+class Who(BaseModel):
+    user: str = Field("", max_length=100)  # the id of the CRM user who pressed the button
+
+
+class One(Who):
     lead_id: str = Field(min_length=1)
     agreed: bool = False
 
 
-class Everyone(BaseModel):
+class Everyone(Who):
     agreed: bool = False
+    lead_ids: list[str] | None = Field(None, min_length=1, max_length=500)
     most: int | None = Field(None, ge=1)
 
 
 def make_app() -> FastAPI:
-    desk = Desk()
+    office = Office()
 
     @asynccontextmanager
     async def life(app: FastAPI):
         yield
-        if desk.busy:
+        busy = [desk for desk in office.desks.values() if desk.busy]
+        for desk in busy:
             desk.stopping = True
+        if busy:
             print("A call is still running. Its result is saved before the program stops...")
-            await asyncio.gather(desk.task, return_exceptions=True)
+            await asyncio.gather(*(desk.task for desk in busy), return_exceptions=True)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=life, dependencies=[Depends(knows_the_key)])
 
@@ -188,12 +234,15 @@ def make_app() -> FastAPI:
     @app.post("/api/run")
     async def run_all(body: Everyone):
         need(body.agreed)
-        desk.start_all(body.most)
+        if body.user and not body.lead_ids:
+            raise HTTPException(422, "Send the leads that this user chose as \"lead_ids\".")
+        office.desk(body.user).start_all(body.most, body.lead_ids)
         return {"ok": True}
 
     @app.post("/api/stop")
-    async def stop():
-        if not (desk.busy and desk.run):
+    async def stop(body: Who | None = None):
+        desk = office.desk(body.user if body else "")
+        if not (desk.busy and (desk.run or desk.ahead)):
             raise HTTPException(409, "No run is going on.")
         desk.stopping = True
         return {"ok": True}
@@ -201,19 +250,20 @@ def make_app() -> FastAPI:
     @app.post("/api/call")
     async def call(body: One):
         need(body.agreed)
-        desk.start_one(body.lead_id)
+        office.desk(body.user).start_one(body.lead_id)
         return {"ok": True}
 
     @app.post("/api/end")
-    async def end():
+    async def end(body: Who | None = None):
+        desk = office.desk(body.user if body else "")
         if desk.stage() != "talking":
             raise HTTPException(409, "Nobody is on the phone.")
         await desk.phone_call.end()
         return {"ok": True}
 
     @app.get("/api/state")
-    async def state():
-        return desk.state()
+    async def state(user: str = ""):
+        return office.desk(user).state()
 
     return app
 
