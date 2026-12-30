@@ -13,7 +13,7 @@ import websockets
 from fastapi.testclient import TestClient
 
 from phone import caller
-from brain.agent import IST
+from brain.agent import IST, LINES, ModelError
 from phone.caller import NotCalled, PhoneCall, Plivo, _answers, why_not
 from config import normalise_phone, settings
 from conftest import plan
@@ -617,3 +617,35 @@ def test_the_fixed_address_is_asked_up_to_three_times(monkeypatch, answers, expe
     monkeypatch.setattr(caller.asyncio, "sleep", lambda seconds: real_sleep(0))
     assert asyncio.run(_answers("https://agent.example/")) is expected
     assert asked == ["https://agent.example/health"] * len(answers)
+
+
+def resting(agent, seconds, times=1):
+    """Every model is over the limit of words a minute, for so many answers."""
+    think = agent.think
+
+    def limited(text, *args, **kwargs):
+        nonlocal times
+        if times:
+            times -= 1
+            agent.models.resting = {name: time.monotonic() + seconds for name in agent.models.names}
+            raise ModelError("every model is out of quota for now")
+        return think(text, *args, **kwargs)
+    agent.think = limited
+
+
+def test_a_short_limit_of_the_ai_does_not_end_the_call(make_agent):
+    agent = make_agent(plan(), plan(say="Five shops is a lot."), plan(action="goodbye"))
+    resting(agent, 0.3)
+    speech = talk(agent, ["I run five shops", "and two offices", "bye", "bye"])  # the second one while they wait
+    said = " ".join(speech.said)
+    assert LINES["moment"][0] in said and said.index(LINES["moment"][0]) < said.index("Five shops is a lot.")
+    assert LINES["fault"][0] not in said and LINES["repeat"][0] not in said
+    assert agent.transcript[1]["text"] == "I run five shops and two offices" and len(agent.faults) == 1
+    assert LINES["moment"][0] not in [turn["text"] for turn in agent.transcript]
+
+
+def test_a_long_limit_is_not_waited_for(make_agent):
+    agent = make_agent(plan(action="goodbye"))
+    resting(agent, 600)
+    speech = talk(agent, ["I run five shops", "bye", "bye"])
+    assert LINES["moment"][0] not in speech.said and LINES["repeat"][0] in " ".join(speech.said)

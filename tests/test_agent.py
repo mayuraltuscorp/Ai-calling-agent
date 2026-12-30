@@ -801,3 +801,82 @@ def test_a_wrong_number_that_only_the_model_heard_is_asked_again(make_agent):
     assert agent.reply("तो वो correction का दोबारा देगा") in LINES["repeat"] and not agent.ended  # a colleague in the room
     agent.reply("there is nobody of that name here")
     assert agent.ended and agent.outcome == "wrong_number"
+
+
+def test_the_time_is_not_asked_again_when_they_will_say_it_later(make_agent):
+    """A real call: they said three times that they would tell the time tomorrow, and were asked for it each time."""
+    agent = make_agent(plan(action="meeting", say="Mitul has worked with many founders.", ask="What time suits you tomorrow?"))
+    agent.overviewed = agent.offered = True
+    said = agent.reply("I'll have to tell you the timing tomorrow only because I have not checked my calendar")
+    assert said == LINES["later"][0] and agent.outcome == "callback" and not agent.fake.seen and "say later" in agent.unanswered[0]
+    assert "What time" not in agent.reply("who is Mitul?") and agent.outcome == "callback" and not agent.ended
+    agent.reply("no, that's all")
+    assert agent.ended and agent.outcome == "callback" and not agent.when
+
+
+def test_a_question_next_to_it_is_answered_first(make_agent):
+    agent = make_agent(plan(say="Yes, I can speak with them in Hindi.", ask="When would be a good time tomorrow?"))
+    agent.overviewed = agent.offered = True
+    said = agent.reply("I'll have to tell you the timing tomorrow only. In the meantime, can you also speak with one of my members who speaks in Hindi?")
+    assert said == "Yes, I can speak with them in Hindi. " + LINES["later"][0].replace("No problem. ", "") and agent.later
+
+
+def test_a_wish_for_another_language_is_not_the_end(make_agent):
+    agent = make_agent(plan(action="goodbye"), plan(action="callback", say="", ask="कल कब बात करें?"))
+    agent.overviewed = agent.offered = agent.later = True
+    assert agent.reply("just speak in Hindi you will speak in Hindi now hello")== f"{LINES['about'][1]} {LINES['more'][1]}" and not agent.ended
+    assert agent.reply("मुझे english समझ में नहीं आती मेरे से हिंदी में बात करिए") == LINES["more"][1] and not agent.ended
+
+
+@pytest.mark.parametrize("text, expected", [("हाँ किस बारे में बात कर रहे हैं मेरे hello", True), ("who is this?", True), ("what is this call about?", True), ("आप कौन बोल रहे हैं", True),
+                                            ("who is Mitul?", False), ("what are the fees?", False), ("PS के बारे में बताइए", False), ("what is BSS about?", False)])
+def test_who_calls_and_why(make_agent, text, expected):
+    agent = make_agent()
+    agent.overviewed = agent.offered = True
+    assert (LINES["about"][rules.script_language(text) == "hi"] in agent.reply(text)) == expected == rules.asks_who_calls(text)
+
+
+def test_without_a_model_the_time_is_not_asked_either(make_agent):
+    agent = make_agent(500)
+    agent.overviewed = agent.offered = agent.hindi = True
+    assert agent.reply("मैं calendar देखकर बाद में बताता हूँ") == LINES["later"][1]
+    assert agent.reply("Mitul कौन हैं?") == LINES["repeat"][1] and agent.outcome == "callback"
+
+
+@pytest.mark.parametrize("text", ["tomorrow at 11, I will confirm it later", "can you tell me the fees?", "कल 11 बजे बताइए", "yes, tomorrow", "please tell me about the time it takes",
+                                  "let me check my calendar, one second"])
+def test_other_answers_are_no_wish_to_decide_later(text):
+    assert not rules.decides_later(text)
+
+
+@pytest.mark.parametrize("text, language", [
+    ("just speak in Hindi you will speak in Hindi now hello", "hi"), ("मुझे english समझ में नहीं आती मेरे से हिंदी में बात करिए", "hi"),
+    ("can you please talk in English?", "en"), ("I don't understand Hindi", "en"), ("I can't speak English", "hi"), ("please don't speak in Hindi", "en"),
+    ("my staff speaks Hindi", None), ("I teach English in five schools", None), ("हाँ बताइए", None)])
+def test_the_language_they_ask_for(text, language):
+    assert rules.asks_for_language(text) == language
+
+
+def test_the_lines_without_a_model_follow_the_language(make_agent):
+    agent = make_agent(500)
+    assert agent.reply("just speak in Hindi") == LINES["repeat"][1]
+
+
+def test_details_are_sent_by_the_team(make_agent):
+    agent = make_agent()
+    agent.overviewed = True
+    said = agent.reply("can you like share me a full detail on my email")
+    assert said.startswith(LINES["details"][0]) and said.endswith("?") and not agent.fake.seen
+    assert "(wants the details sent)" in agent.unanswered
+    agent.offered = True
+    assert agent.reply("details मुझे email पर भेज दीजिए") == f"{LINES['details'][1]} {LINES['when'][1]}"
+
+
+@pytest.mark.parametrize("line", ["So, are you free tomorrow or the day after for that 15 minutes?", "Would 10:00 AM work for you?"])
+def test_a_question_about_the_time_is_no_claim(line):
+    assert rules.unsupported(line, FACTS["team"], "tomorrow at 10") is None
+
+
+def test_free_is_still_checked_as_a_price():
+    assert rules.unsupported("The program is free for you.", FACTS["ps_fees"], "")
+    assert rules.unsupported("You get a free session.", FACTS["ps_fees"], "")

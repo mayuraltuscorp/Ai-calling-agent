@@ -169,7 +169,7 @@ _PROMISES = {
     "discount": r"discount|concession|special offer|डिस्काउंट|छूट",
     "guarantee": r"guarant\w*|गारंटी|गारन्टी|assur\w+|pakka|पक्का",
     "refund": r"refund\w*|money back|रिफंड|paisa wapas|पैसा वापस|पैसे वापस",
-    "free": r"\bfree\b(?! up| time)|फ्री|मुफ्त|no extra cost",
+    "free": r"(?<!you )(?<!you are )(?<!you're )(?<!आप )\bfree\b(?! up| time)|फ्री|मुफ्त|no extra cost",
     "results": r"\bdoubl\w+|\btripl\w+|दोगुन\w*|दुगन\w*|तिगुन\w*",
 }
 
@@ -206,6 +206,7 @@ def _numbers(text: str, every_word: bool = False) -> set[tuple[str, str]]:
 def unsupported(line: str, facts: str, caller: str) -> str | None:
     """Why this line may not be spoken, or None. Numbers may come from the facts or from the caller,
     but amounts of money only from the facts: "do it for 2 lakh?" must not become our price."""
+    line = re.sub(r"(\d):00\b", r"\1", line)  # "10:00 AM" is 10 and not also 0
     said = {(number, unit) for number, unit in _numbers(caller, every_word=True) if float(number) < 1000}
     known = _numbers(facts) | said
     bare = {number for number, _ in known}
@@ -258,6 +259,39 @@ def asks_the_orientation_price(text: str) -> bool:
     return bool(re.search(r"orientation|ओरिएंटेशन|ओरियंटेशन", text, re.I) and len(text.split()) <= 14 and (
         _PRICE.search(text) or re.search(r"\b(free|paid|pay|how much|kitne)\b|फ्री|मुफ्त|कितने (का|की|में)|कितना (पैसा|लगे)|पैसे", text, re.I))
         and not re.search(r"\b(after|program|i am free|i'm free)\b|के बाद", text, re.I))
+
+
+_HINDI, _ENGLISH_NAME = r"(?:hindi|हिंदी|हिन्दी)", r"(?:english|इंग्लिश|अंग्रेजी|अंग्रेज़ी)"
+
+
+def asks_for_language(text: str) -> str | None:
+    """"hi" or "en" if they ask for that language, or say that they do not understand the other one."""
+    def wanted(this: str, other: str) -> bool:
+        return bool(re.search(rf"\b(?:speak|talk|continue|explain|tell me)\b.{{0,15}}\b{this}|{this} (?:में|mein|me)\b.{{0,20}}(?:बात|बोल|बता|समझा|baat|bol|bata)"
+                              rf"|{other}.{{0,12}}(?:नहीं|nahi)", text, re.I)
+                    and not re.search(rf"(?:n't|\bnot|\bno).{{0,20}}\b{this}", text, re.I)
+                    or re.search(rf"(?:n't|\bnot).{{0,12}}(?:speak|understand|know).{{0,12}}{other}", text, re.I))
+    return "hi" if wanted(_HINDI, _ENGLISH_NAME) else "en" if wanted(_ENGLISH_NAME, _HINDI) else None
+
+
+def asks_who_calls(text: str) -> bool:
+    return len(text.split()) <= 14 and bool(re.search(r"किस (बारे|चीज़|चीज|सिलसिले|विषय) (में|के)|क्यों (call|कॉल|फोन|फ़ोन)|कौन (बोल|बात)|कहाँ से (बोल|बात|call|कॉल)|\bwho (is this|are you|is calling)\b"
+                          r"|\bwhat (is|are) (this|you) (call |calling |talking )?about\b|\bwhy (are you|did you) call|\bwhere are you calling from\b"
+                          r"|\bkis baare me|\bkaun bol", text, re.I))
+
+
+def decides_later(text: str) -> bool:
+    """"I will check my calendar and tell you tomorrow": asking for the time again would only annoy them."""
+    return bool(re.search(r"\b(confirm|let you know|tell you|inform you|get back to you)\b.{0,30}\b(later|tomorrow|timing|the time)\b"
+                          r"|\b(check|look at|see)\w*\b.{0,12}\b(calendar|schedule|diary)\b|(calendar|schedule).{0,15}(check|देख)"
+                          r"|(बाद में|कल|फिर).{0,15}(बता(?!इ)|confirm|कन्फर्म)", text, re.I)) and not (
+        re.search(r"\d|o'?clock|बजे", text) or re.search(r"\blet me (just )?(check|see|look)|hold on|one (second|minute|moment)", text, re.I)
+        and not re.search(r"\b(later|tomorrow)\b", text, re.I))  # they look now, and then say it
+
+
+def wants_details(text: str) -> bool:
+    return bool(re.search(r"\b(share|send|mail|give)\b.{0,40}\b(details?|brochure|information)\b.{0,25}\b(e.?mail|mail|whats.?app|message)\b"
+                          r"|\b(send|mail)\b.{0,20}\b(details?|brochure)\b|(details?|brochure|जानकारी).{0,25}भेज", text, re.I))
 
 
 def asks_our_areas(text: str) -> bool:

@@ -133,6 +133,13 @@ LINES = {
                    "Team वहीं पर details और Google Meet का link भेज देगी, और {when} Mitul या Rohan आपसे बात करेंगे। और कुछ जानना चाहेंगे?"),
     "email_skip": ("No problem. Mitul or Rohan will call you on this number on {when}. Anything else you'd like to know?",
                    "कोई बात नहीं। {when} Mitul या Rohan आपको इसी number पर call करेंगे। और कुछ जानना चाहेंगे?"),
+    "later": ("No problem. A colleague will call you to fix the time. Anything else you'd like to know?",
+              "कोई बात नहीं। समय तय करने के लिए हमारे colleague आपको call करेंगे। और कुछ जानना चाहेंगे?"),
+    "about": ("I am the AI assistant from Altus Corp. We help business owners save time and build systems.",
+              "मैं Altus Corp की AI assistant हूँ। हम business owners का समय बचाने और systems बनाने में मदद करते हैं।"),
+    "more": ("Would you like to know more?", "क्या आप और जानना चाहेंगे?"),
+    "details": ("Our team can share the details with you.", "हमारी team आपको details भेज देगी।"),
+    "moment": ("One moment, please.", "एक second, please।"),
     "repeat": ("Sorry, I did not catch that. Could you say it again?", "माफ़ कीजिए, मैं सुन नहीं पाई। एक बार फिर बोलेंगे?"),
     "still_there": ("Hello, are you still there?", "Hello, क्या आप line पर हैं?"),
     "fault": ("I am sorry, I have a technical problem. A colleague will call you back. Thank you.",
@@ -199,6 +206,10 @@ class Models:
             time.sleep(wait)  # too many words this minute: a short silence is better than "say it again"
             return self._ask(system, messages, valid, names)
 
+    def next_in(self) -> float:
+        """Seconds until a model can answer again."""
+        return max(0.0, min((self.resting.get(name, 0) for name in self.names), default=0) - time.monotonic())
+
     def _ask(self, system: str, messages: list[dict], valid, names: list[str] | None) -> dict:
         problems = []
         for name in names or self.names:
@@ -228,7 +239,8 @@ class Models:
                 return answer
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
                 status = getattr(getattr(error, "response", None), "status_code", "")
-                problems.append(f"{name}: {type(error).__name__} {status}".strip())
+                rest = self.resting.get(name, 0) - time.monotonic()
+                problems.append(f"{name}: {type(error).__name__} {status}".strip() + (f", free again in {rest:.0f} s" if rest > 0 else ""))
         raise ModelError("; ".join(problems) or "every model is out of quota for now")
 
 
@@ -250,6 +262,7 @@ class Agent:
         self.overviewed = False  # the two orientations were presented
         self.persuaded: set[str] = set()  # "pitch" and "objection": each is tried once after a no
         self.program = ""  # "ps_" or "bss_": the one the caller talked about last
+        self.later = False  # they will say later which time suits them
         self.offered = False  # the 15 minutes with Mitul or Rohan
         self.asking: str | None = None  # "email" when we asked for the address, "confirm" when we read it back
         self.email, self.draft, self.misses = "", "", 0  # confirmed; heard; times it was not understood
@@ -267,11 +280,23 @@ class Agent:
         if rules.asks_the_orientation_price(text):  # one costs money and the other does not, so it is not left to a model
             return {"action": "continue", "say": self._fees(text, "spoken_orientation_fees"), "facts": ["ps_orientation", "bss_orientation"]}
         if rules.asks_our_areas(text):  # a model named the caller's own trade as ours
-            hindi = (self._language(text) or ("hi" if self.hindi else "en")) == "hi"
+            hindi = self._in_hindi(text)
             return {"action": "continue", "say": KNOWLEDGE["spoken_areas"][hindi], "facts": ["company", "bss_orientation"]}
         if self.when and self._last_line() in [line.format(when=self._spoken(self.when)) for line in LINES["keep"]] and (
                 rules.says_yes(text) or rules.says_no(text)):
             return {"action": "kept" if rules.says_yes(text) else "not_interested", "say": ""}
+        if self.offered and not (self.when or self.later) and rules.decides_later(text):
+            if not rules.is_question(text):
+                return {"action": "later", "say": ""}
+            hint += '\n\nThey will say later which time suits them, so do not ask for it: only answer their question, with action "continue". You speak English and Hindi.'
+        if self.overviewed and not (self.when or self.later) and rules.wants_details(text):
+            return {"action": "offer", "say": LINES["details"][self._in_hindi(text)], "facts": ["send_details"]}
+        if rules.asks_for_language(text):
+            hint += ("\n\nThey want to go on in this language, so the call is not over. If another person has the phone now, first say "
+                     "in one short sentence who you are and why you call.")
+        about = {"action": "continue", "say": LINES["about"][self._in_hindi(text)], "ask": LINES["more"][self._in_hindi(text)] if self.offered else "", "facts": ["company"]}
+        if rules.asks_who_calls(text) and not self.asking:  # another person took the phone: a model told them the fees
+            return about
         if self.asking:
             step = self._email_step(text)
             if step:
@@ -280,22 +305,22 @@ class Agent:
                      'something, answer it in "say" and leave "ask" empty. If they do not want to give an address, add "email": "no".')
         elif self._line("pitch") in self._last_line() and (rules.says_yes(text) or rules.says_no(text)):
             return {"action": "overview" if rules.says_yes(text) else "not_interested", "say": ""}
-        elif self.offered and not self.when and rules.says_yes(text) and not rules.names_a_time(text) and not rules.is_question(text) and (
+        elif self.offered and not (self.when or self.later) and rules.says_yes(text) and not rules.names_a_time(text) and not rules.is_question(text) and (
                 "?" not in self._last_line() or re.search(r"15.?min|15 मिनट", self._last_line())):
             return {"action": "meeting", "say": ""}
-        elif self.offered and not self.when and self._line("when") in self._last_line() and (
+        elif self.offered and not (self.when or self.later) and self._line("when") in self._last_line() and (
                 rules.says_yes(text) or re.fullmatch(r"\W*(?:(?:हाँ|हां|जी)\W+)*(?:चलेगा|चलेगी|chalega)\W*", text, re.I)) and not (
                 rules.names_a_time(text) or rules.is_question(text)):  # "ठीक है" does not say when
             return {"action": "which_day", "say": ""}
         elif self.when and not self.email and rules.spoken_email(text):  # the address after all
             return {"action": "email_heard", "say": ""}
-        elif self.when and rules.only_yes(re.sub(r"\[unclear\]|अच्छा", "", text)) and re.search(r"Anything else|और कुछ", self._last_line()):
+        elif (self.when or self.later) and rules.only_yes(re.sub(r"\[unclear\]|अच्छा", "", text)) and re.search(r"Anything else|और कुछ", self._last_line()):
             return {"action": "email_go", "say": ""}
         elif self.overviewed and rules.asks_the_orientation_date(text):
             return {"action": "dates", "say": ""}
         elif self.overviewed and rules.asks_the_price(text):  # asked in most calls, so it is not left to a model
             return {"action": "continue", "say": self._fees(text), "facts": ["ps_fees", "bss_fees"]}
-        elif self.when and (rules.is_finished(text) or rules.is_thanks(text)  # the answer to "Anything else?"
+        elif (self.when or self.later) and (rules.is_finished(text) or rules.is_thanks(text)  # the answer to "Anything else?"
                             or rules.says_yes(text) and "?" not in self._last_line()):  # "okay" to our last words
             return {"action": "goodbye", "say": ""}
         now = datetime.now(IST)
@@ -325,6 +350,8 @@ class Agent:
             return self.think(text, f"\n\nWrite \"say\" and \"ask\" in {'Hindi, in Devanagari letters,' if language == 'hi' else 'English'} only.", again=True)
         if not again and plan.get("action") == "goodbye" and rules.is_question(text) and not re.search(r"\bbye\b|\bthank|धन्यवाद", text, re.I):
             return self.think(text, '\n\nThey asked a question, so the call is not over: answer it, with action "continue".', again=True)
+        if plan.get("action") == "goodbye" and rules.asks_for_language(text):
+            return about  # they want to go on in the other language
         if not again and self._asked_before(plan.get("ask")):
             return self.think(text, f"\n\nYou already asked: {plan['ask']} Do not ask it again in any wording. "
                                     "Offer concrete examples to choose from, or move on.", again=True)
@@ -365,11 +392,17 @@ class Agent:
     def _fees(self, text: str, table: str = "spoken_fees") -> str:
         both = re.search(r"दोनों|both", text, re.I)
         program = None if both else rules.program_named(text) or self.program
-        hindi = (self._language(text) or ("hi" if self.hindi else "en")) == "hi"
+        hindi = self._in_hindi(text)
         return " ".join(line[hindi] for name, line in KNOWLEDGE[table].items() if program in (None, "", name))
+
+    def _in_hindi(self, text: str) -> bool:
+        return (self._language(text) or ("hi" if self.hindi else "en")) == "hi"
 
     def _language(self, text: str) -> str | None:
         """The language stays until a sentence is clearly in the other one. None: Hindi typed in English letters."""
+        asked = rules.asks_for_language(text)
+        if asked:
+            return asked
         roman = not re.search("[\u0900-\u097f]", text) and not rules.has_english(text) and len(text.split()) > 2
         return rules.script_language(text) or (None if roman else "hi" if self.hindi else "en")
 
@@ -407,10 +440,18 @@ class Agent:
         elif not self.email and not self.draft and re.search(r"mail|मेल|@", text, re.I):
             self.draft = rules.spoken_email(text) or ""  # given before we asked: only to be confirmed later
         self.program = rules.program_named(text, self.overviewed and not self.program) or self.program
+        if rules.wants_details(text):
+            self.unanswered.append("(wants the details sent)")
+        later = self.offered and not (self.when or self.later) and rules.decides_later(text)
+        if later:
+            self.later, self.outcome = True, "callback"
+            self.unanswered.append(f"(they will say later which time suits them: please call to fix it) {text}")
+            plan = plan or {"action": "later", "say": ""}
         if plan is None:
             self.failures += 1
+            self.hindi = self._in_hindi(text)
             if self.failures == 1:
-                ask_time = self.offered and not self.when and self._line("when") not in self._last_line()
+                ask_time = self.offered and not (self.when or self.later) and self._line("when") not in self._last_line()
                 return self.line("when" if ask_time else "repeat")
             if self.failures == 2 and not self.overviewed and self._answers() >= 2:
                 self.overviewed = True
@@ -425,6 +466,8 @@ class Agent:
             return self._dates(text)
         if action == "which_day":
             return self.line("which_day")
+        if action == "later":
+            return self.line("later")
         if action == "goodbye" and self.asking and not rules.is_finished(text):
             action = "continue"  # the email address is still open
         if action.startswith("email_"):
@@ -469,6 +512,9 @@ class Agent:
         if not self.asking and SEND.search(f"{say} {ask}"):
             say, ask = without(SEND, say), without(SEND, ask)
             action = "offer" if self.overviewed and action == "continue" else action
+        if later:  # they also asked something: the answer first
+            say = " ".join(s for s in SENTENCES.split(say) if "?" not in s and not rules.names_a_time(s, True))
+            return self._agent_says(f"{say} " + re.sub("^[^.\u0964]+[.\u0964] ", "", self._line("later")) if say else self._line("later"))
         if self.overviewed and not (self.offered or self.when):
             self.questions += rules.is_question(text)
             say, ask = (" ".join(s for s in SENTENCES.split(part) if not ("?" in s and MORE.search(s))) for part in (say, ask))
@@ -497,7 +543,11 @@ class Agent:
                 self.when = when
                 answered = say if "?" in text else ""
                 return self._agent_says(f"{answered} {self._time_agreed(action)}", private=self.asking == "confirm")
-            if not self.when:
+            if self.later and not self.when:
+                self.outcome = "callback"
+                say = " ".join(s for s in SENTENCES.split(say) if "?" not in s and not rules.names_a_time(s, True))
+                ask = "" if say else self._line("more")
+            elif not self.when:
                 if action == "meeting" and not self.offered:
                     action = "offer"
                 else:
@@ -568,6 +618,8 @@ class Agent:
         if "objection" in self.persuaded and not self.offered:
             return ("They were asked what holds them back. Answer that one point honestly from FACTS, in at most two sentences, and ask "
                     "whether that changes anything. If they still say no, use not_interested.")
+        if self.later:
+            return 'they will say later which time suits them. Never ask for a day or time again. Answer what they ask; when they ask nothing more: "goodbye".' + online
         if self.offered:
             return "5. The 15 minutes were offered. If they agree, find out the day and the time." + online
         if self.overviewed:
@@ -669,6 +721,10 @@ class Agent:
 
     def line(self, name: str) -> str:
         return self._agent_says(self._line(name))
+
+    def moment(self, text: str) -> str:
+        """Said while every model rests. Not part of the transcript, so the talk goes on where it was."""
+        return LINES["moment"][self._in_hindi(text)]
 
     def late_words(self, text: str) -> None:
         """Said over the goodbye. A request to stop still counts."""

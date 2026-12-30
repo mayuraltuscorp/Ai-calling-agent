@@ -173,6 +173,7 @@ class Conversation:
     PAUSE_SECONDS = 1.8  # how long to wait when a sentence sounds unfinished
     HESITATION_SECONDS = 3.0  # after "so..." they are given time to go on
     RESUME_SECONDS = 2.0  # after noise cut the agent off
+    MODEL_SECONDS = 25  # the free AI plan allows so many words a minute; a wait is better than the end of the call
     MAX_RETHINKS = 2
 
     def __init__(self, socket, stream_id: str, agent: Agent, speech, max_seconds: float):
@@ -308,7 +309,7 @@ class Conversation:
             except ModelError as error:
                 log.warning("no model answered: %s", error)
                 self.agent.faults.append(str(error))
-                plan = None
+                plan = await self._after_a_moment(text)
             if attempt == self.MAX_RETHINKS or not (
                     self.listener.talking and self.listener.last_loud > heard and not self.listener.only_others
                     or not self.heard.empty()):
@@ -322,6 +323,21 @@ class Conversation:
         self.timings.append({"hear": round(heard - quiet_since, 2), "think": round(thought - heard, 2),
                              "voice": round(self._voice_seconds, 2), "model": self.agent.models.last,
                              "caller_level": round(getattr(self.ears, "caller", 0)), "room_words": getattr(self.ears, "left_out", 0)})
+
+    async def _after_a_moment(self, text: str) -> dict | None:
+        if not 0 < self.agent.models.next_in() <= self.MODEL_SECONDS:
+            return None
+        await self._say(self.agent.moment(text))
+        ready = time.monotonic() + self.agent.models.next_in() + 0.2
+        while time.monotonic() < ready and not self.hung_up.is_set():
+            await asyncio.sleep(0.1)
+        if self.hung_up.is_set():
+            return None
+        try:
+            return await asyncio.to_thread(self.agent.think, text)
+        except ModelError as error:
+            self.agent.faults.append(str(error))
+            return None
 
     async def _whole_turn(self, text: str) -> str:
         """The service splits at every short pause. Wait until the caller has really finished."""
