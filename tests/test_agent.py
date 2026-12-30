@@ -104,6 +104,16 @@ def test_yes_only_answers_do_not_repeat_the_question(make_agent):
     assert "only yes" in agent.fake.seen[3]["messages"][0]["content"]
 
 
+def test_a_whole_english_sentence_ends_the_hindi(make_agent):
+    agent = make_agent(plan(say="That is a lot to run."))
+    agent.hindi = True  # after a misheard word
+    agent.reply("I own a manufacturing unit")
+    assert not agent.hindi and "Reply in English" in str(agent.fake.seen[0])
+    agent.hindi = True
+    for text in ("OK send it", "factory का काम", "mera factory hai bhai yahan"):
+        assert agent._language(text) != "en"
+
+
 def test_a_single_haan_does_not_change_the_language(make_agent):
     agent = make_agent(plan(language="hi"))
     agent.reply("हाँ")
@@ -613,3 +623,7 @@ def test_it_does_not_claim_to_have_booked_or_sent_anything(make_agent):
     assert "book" not in agent.reply("BSS वाला ठीक लगता है मुझे")
     agent.when, agent.offered, agent.asking = datetime.now(IST) + timedelta(days=1), True, "email"
     assert "भेज दूँगी" not in agent.reply("ठीक है तो अभी क्या है?")
+
+
+def test_the_word_for_most_does_not_end_the_call():
+    assert rules.is_finished("बस") and rules.is_finished("जी बस, धन्यवाद") and not rules.is_finished("सबसे बड़े")

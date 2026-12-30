@@ -255,11 +255,15 @@ class Conversation:
                 raise text
             silent = 0
             text = await self._whole_turn(text)
-            if (rules.only_yes(text) or self.agent.is_leftover(text)) and self.listener.last_loud < self._quiet_from - 1:
-                continue  # "haan, haan" while the agent was still talking is not an answer
+            early = self.listener.last_loud < self._quiet_from - 1  # said while the agent was still talking
+            if early and (rules.only_yes(text) or self.agent.is_leftover(text)):
+                continue  # "haan, haan" is not an answer then
             if rules.only_hesitation(text):
-                if self.listener.last_loud > self._quiet_from - 1:
+                if not early:
                     begun = f"{begun} {text}".strip()
+                continue
+            if early and not begun and self.agent.is_fragment(text):
+                begun = text  # not the answer to a question they had not heard yet: they get time to go on
                 continue
             begun = await self._answer(f"{begun} {text}".strip()) or ""
         await self._last_words()

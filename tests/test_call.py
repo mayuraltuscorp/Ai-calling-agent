@@ -2,6 +2,7 @@
 import asyncio
 import json
 import math
+import time
 from array import array
 from datetime import datetime
 from types import SimpleNamespace
@@ -206,6 +207,50 @@ def test_words_said_while_thinking_are_included(make_agent):
     agent = make_agent(plan(), plan(), plan(action="goodbye"))
     talk(agent, ["I run five shops", "bye", "no, bye"], during_thought="but the staff waits for me")
     assert agent.transcript[1]["text"] == "I run five shops but the staff waits for me"
+
+
+def said_over_the_agent(agent, monkeypatch, first, then=None, early=True):
+    """The caller says a few words over the agent's line, and perhaps goes on after it. Returns the seconds until the reply."""
+    monkeypatch.setattr(Conversation, "HESITATION_SECONDS", 1.0)
+
+    async def go():
+        speech, thought = FakeSpeech(), []
+        conversation = Conversation(FakeSocket(speech, [first]), "st", agent, speech, 30)
+        if not early:
+            conversation.listener.last_loud = float("inf")
+            monkeypatch.setattr(Conversation, "QUIET_SECONDS", float("-inf"))
+        think = agent.think
+        agent.think = lambda text: (thought.append(time.monotonic()), think(text))[1]
+        call = asyncio.create_task(conversation.run())
+        while len(speech.said) < len(sentences(agent.opening)) or not conversation._quiet_from:
+            await asyncio.sleep(0.01)
+        spoken = time.monotonic()
+        if then:
+            asyncio.get_running_loop().call_later(0.5, speech.on_text, then)
+        while not thought:
+            await asyncio.sleep(0.01)
+        conversation.socket.inbox.put_nowait(None)
+        await call
+        return thought[0] - spoken
+    return asyncio.run(go())
+
+
+def test_half_a_sentence_over_the_agent_waits_for_the_rest(make_agent, monkeypatch):
+    agent = make_agent(plan())
+    said_over_the_agent(agent, monkeypatch, "सबसे बड़े", "challenge team को संभालना है")  # from a real call
+    assert agent.transcript[1]["text"] == "सबसे बड़े challenge team को संभालना है"
+    agent = make_agent(plan())
+    assert said_over_the_agent(agent, monkeypatch, "[unclear] सब से ज्यादा") > 1  # nothing more came: it is answered after all
+    assert agent.transcript[1]["text"] == "[unclear] सब से ज्यादा"
+
+
+@pytest.mark.parametrize("text", ["not interested", "I own a manufacturing unit", "the second one", "BSS", "tomorrow", "how much?", "नहीं"])
+def test_a_clear_answer_over_the_agent_is_answered_at_once(make_agent, monkeypatch, text):
+    assert said_over_the_agent(make_agent(plan()), monkeypatch, text) < 0.9
+
+
+def test_a_short_answer_after_the_question_is_answered_at_once(make_agent, monkeypatch):
+    assert said_over_the_agent(make_agent(plan()), monkeypatch, "steel parts", early=False) < 0.9
 
 
 def test_hanging_up_ends_the_call(make_agent):

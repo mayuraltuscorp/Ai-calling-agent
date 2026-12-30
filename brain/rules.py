@@ -77,7 +77,7 @@ def only_yes(text: str) -> bool:
     return bool(words) and set(words) <= SHORT_YES
 
 
-_FINISHED = re.compile(r"\b(bye|that'?s all|that is all|nothing( else)?|no|nope|nahi|bas|alvida)\b|बस|नमस्ते|बाय", re.I)
+_FINISHED = re.compile(r"\b(bye|that'?s all|that is all|nothing( else)?|no|nope|nahi|bas|alvida)\b|(?<![\u0900-\u097f])बस(?![\u0900-\u097f])|नमस्ते|बाय", re.I)  # not in सबसे
 
 
 def is_finished(text: str) -> bool:
@@ -381,13 +381,14 @@ _YES = SHORT_YES | {"correct", "perfect", "exactly", "can", "sahi", "bilkul", "�
 
 _ASKS = set("what how why when who which where kya kaise kyun kaun kitna क्या कैसे क्यों कब कौन कौनसा कितना कितनी कहाँ कहां".split())
 _ENGLISH = set("the is i to what you my that for and are of it can do we but this how at be have not me".split())
+_ONLY_ENGLISH = set("i my we our you it and for of this that what not".split())  # not also a Hindi word, as "to" or "me" are
 
 
 def script_language(text: str) -> str | None:
     """"en" or "hi" when the words leave no doubt, else None. One stray "हम्म" does not make a sentence Hindi."""
     words = text.lower().split()
     hindi = sum(bool(re.search("[\u0900-\u097f]", word)) for word in words)
-    if hindi <= 1 and len(_ENGLISH & set(words)) >= 2:
+    if hindi <= 1 and len(_ENGLISH & set(words)) >= 2 or not hindi and len(words) >= 5 and _ONLY_ENGLISH & set(words):
         return "en"
     return "hi" if hindi >= 3 and hindi * 2 >= len(words) else None
 
