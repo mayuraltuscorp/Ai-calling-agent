@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from brain.agent import Models
-from crm.fetch import CRM, DO_NOT_CALL, CRMError, path
+from crm.fetch import CRM, DO_NOT_CALL, CRMError, moment, path
 from crm.resolution import choose
 
 MAX_NOTE = 2000
@@ -39,6 +39,18 @@ class Refused(CRMError):
     """The CRM did not take one of the values. The note is there, so the lead counts as called."""
 
 
+def change_lead(crm: CRM, lead_id: str, change: dict) -> list[str]:
+    """Returns what the CRM really took. It answers "ok" even when it ignores a value, such as a time that is over."""
+    answer = crm.ask("PATCH", path(lead_id), json=change)
+    if len(answer.get("changed", change)) >= len(change):
+        return list(change)
+    lead = crm.lead(lead_id)
+    there = {"resolution_name": lead["resolution"] == change.get("resolution_name"),
+             "follow_up_at": moment(lead["next_follow_up_at"]) == moment(change.get("follow_up_at")),
+             "email": (lead["email"] or "").lower() == (change.get("email") or "").lower()}
+    return [key for key in change if there[key]]
+
+
 def save_call(crm: CRM, result: dict, models: Models | None = None) -> list[str]:
     """Returns what was changed. Safe to repeat: the note is not added twice."""
     lead_id = result["lead_id"]
@@ -53,12 +65,13 @@ def save_call(crm: CRM, result: dict, models: Models | None = None) -> list[str]
         change["email"] = result["email"]
     try:
         if change:
-            crm.ask("PATCH", path(lead_id), json=change)
-            done = list(change)
+            done = change_lead(crm, lead_id, change)
+            refused = [f"{key} ({change[key]}): the CRM ignored it" for key in change if key not in done]
     except CRMError:  # one refused value must not lose the others
         for key, value in change.items():
             try:
-                crm.ask("PATCH", path(lead_id), json={key: value})
+                if not change_lead(crm, lead_id, {key: value}):
+                    raise CRMError("the CRM ignored it")
                 done.append(key)
             except CRMError as error:
                 refused.append(f"{key} ({value}): {error}")

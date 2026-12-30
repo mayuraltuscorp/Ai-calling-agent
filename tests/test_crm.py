@@ -9,7 +9,7 @@ from brain.agent import Models
 from config import settings
 from conftest import FakeModel
 from crm.fetch import CRM, CRMError
-from crm.update import save_call as save
+from crm.update import Refused, save_call as save
 
 LEAD = {"id": "aa-1", "first_name": "Rahul", "last_name": "Sharma", "phone": "9000000001", "custom_data": {"city": "Mumbai"},
         "product": {"code": "BSSO", "name": "Business Scaleup Shastra Orientation"}, "stage": {"name": "Post BSSO"}}
@@ -115,6 +115,21 @@ def test_the_result_is_written_once():
     assert len(server.notes) == 1 and "Wants systems." in server.notes[0] and server.notes[0].endswith("[ref call-7]")
     assert "Resolution Interested: Wants a meeting." in server.notes[0]
     assert server.changes[0] == {"follow_up_at": RESULT["follow_up_at"], "resolution_name": "Interested"}
+
+
+def test_a_value_the_crm_ignores_is_not_reported_as_saved():
+    class Ignores(FakeCRM):  # it answers "ok" and lists what it changed
+        def __call__(self, request):
+            response = super().__call__(request)
+            return httpx.Response(200, json={"ok": True, "changed": self.listed}) if request.method == "PATCH" else response
+    server = Ignores([{**LEAD, "resolution": "Interested", "next_follow_up_at": "2026-01-01T09:00:00.000Z"}])
+    server.listed = ["resolution_updated"]
+    with pytest.raises(Refused, match="follow_up_at .*ignored it. Saved: resolution Interested, note"):
+        save_call(connect(server), dict(RESULT))
+    # Nothing is changed when the same values stand there already: that is no fault.
+    server = Ignores([{**LEAD, "resolution": "Interested", "next_follow_up_at": RESULT["follow_up_at"]}])
+    server.listed = []
+    assert save_call(connect(server), dict(RESULT)) == ["follow_up_at", "resolution Interested", "note"]
 
 
 @pytest.mark.parametrize("answer", ["Very Interested", "", 7])
@@ -295,7 +310,7 @@ def test_a_person_with_two_leads_is_called_once():
 
 
 def test_a_result_is_marked_once_the_crm_has_it(tmp_path):
-    from crm.update import Refused, send, unsent
+    from crm.update import send, unsent
     file = tmp_path / "a.json"
     (tmp_path / "old.json").write_text(json.dumps(RESULT))  # from before this mark existed
     file.write_text(json.dumps({**RESULT, "in_crm": False}))
