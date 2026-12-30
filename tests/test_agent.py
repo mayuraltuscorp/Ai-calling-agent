@@ -372,7 +372,8 @@ def test_the_end_is_recognised(text, finished):
 def test_a_no_gets_one_honest_try_before_and_one_after_the_overview(make_agent):
     no = plan(action="not_interested", interest="cold")
     agent = make_agent(no)
-    assert "free live orientation" in agent.reply("I am not interested")
+    pitch = agent.reply("I am not interested")
+    assert "live orientation" in pitch and "free" not in pitch  # only the BSS orientation is free
     assert "two orientations" in agent.reply("okay tell me")
     assert "what holds you back" in agent.reply("I don't think I need it")
     assert "No problem at all" in agent.reply("not for me") and agent.outcome == "not_interested"

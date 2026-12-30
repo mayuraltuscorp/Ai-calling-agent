@@ -107,9 +107,9 @@ LINES = {
                  "orientation उन companies के लिए है जिन्हें systems, मज़बूत team और growth चाहिए। उसके आगे 6 महीने का program है, जिसमें एक "
                  "Implementer आपके business के अंदर काम करता है। इनमें से कौन सा आपकी ज़रूरत के ज़्यादा करीब लगता है?"),
     "pitch": ("Fair enough. Just one thing before I let you go: if your business can't run for a week without you, that is exactly what "
-              "we work on, and there is a free live orientation about it. Can I tell you about it in half a minute?",
+              "we work on, and there is a live orientation about it. Can I tell you about it in half a minute?",
               "जैसा आप ठीक समझें। जाने से पहले बस एक बात: अगर आपका business आपके बिना एक हफ्ता भी नहीं चल सकता, तो हम ठीक इसी पर काम करते हैं, "
-              "और उसके लिए एक free live orientation है। क्या मैं आधे मिनट में बता दूँ?"),
+              "और उसके लिए एक live orientation है। क्या मैं आधे मिनट में बता दूँ?"),
     "objection": ("May I ask what holds you back? Is it the time, the cost, or does it just not fit your business?",
                   "क्या मैं पूछ सकती हूँ कि रुकावट क्या है? समय, fees, या ये आपके business के लिए सही नहीं लगता?"),
     "offer": ("Mitul or Rohan can connect with you and explain this in a better way. Would you be able to give 15 minutes of "
