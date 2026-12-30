@@ -24,7 +24,7 @@ LEAD_SECONDS = 0.4  # how far ahead of real time sound is sent
 
 # A sentence that ends in one of these is not over yet.
 UNFINISHED = re.compile(
-    r"(?:^|\s)(and|but|because|so|or|if|(?<!do )(?<!is )(?<!of )(?<!like )that|the|a|my|our|to|for|from|with|like|would|your|few|um+|uh+|actually|basically|aur|lekin|kyunki"
+    r"(?:^|\s)(and|but|because|so|or|if|(?<!do )(?<!is )(?<!of )(?<!like )that|the|a|my|our|to|for|from|with|like|would|prefer|your|few|(?<!why )not|um+|uh+|actually|basically|aur|lekin|kyunki"
     r"|matlab|toh|ki|biggest|main|और|लेकिन|क्योंकि|मतलब|तो|कि|मगर|या|अगर)[\s,.…]*$", re.I)
 
 

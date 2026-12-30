@@ -250,7 +250,7 @@ def test_after_a_noise_the_agent_goes_on_where_it_was(make_agent, monkeypatch, n
 
 
 @pytest.mark.parametrize("text, unfinished", [
-    ("I run a bakery and", True), ("क्योंकि", True), ("the staff is good but,", True), ("मेरी दुकान है लेकिन", True), ("sure sure but I had few", True),
+    ("I run a bakery and", True), ("क्योंकि", True), ("the staff is good but,", True), ("मेरी दुकान है लेकिन", True), ("sure sure but I had few", True), ("not", True), ("why not", False), ("I would prefer", True),
     ("I run a bakery.", False), ("दुकान है", False)])
 def test_unfinished_sentences(text, unfinished):
     assert bool(UNFINISHED.search(text)) is unfinished

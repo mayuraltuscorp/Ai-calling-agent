@@ -337,15 +337,42 @@ def test_facts_of_the_other_program_are_not_told(make_agent):
 
 
 @pytest.mark.parametrize("question, answer, spoken", [
-    ("Is the PS orientation free?", "Yes, the PS orientation is free.", False), ("Is the PS orientation free?", "Yes, it is free of cost.", False),
-    ("What does the PS orientation cost?", "A seat in the PS orientation costs 249 rupees.", True), ("PS orientation कितने का है?", "PS orientation की seat 249 रुपये की है।", True),
-    ("What does the BSS orientation cost?", "The BSS orientation costs 249 rupees.", False),
-    ("Is the BSS orientation free?", "Yes, the BSS orientation is free to attend.", True), ("tell me about both orientations", "Both orientations are free.", False),
+    ("tell me about the PS orientation", "Yes, the PS orientation is free.", False), ("tell me about the PS orientation", "Yes, it is free of cost.", False),
+    ("tell me about the PS orientation", "A seat in the PS orientation costs 249 rupees.", True), ("मुझे PS orientation के बारे में बताइए", "PS orientation की seat 249 रुपये की है।", True),
+    ("tell me about the BSS orientation", "The BSS orientation costs 249 rupees.", False),
+    ("tell me about the BSS orientation", "Yes, the BSS orientation is free to attend.", True), ("tell me about both orientations", "Both orientations are free.", False),
+    ("tell me about both", "The BSS orientation is completely free to attend, while the PS orientation costs 249 rupees.", True),
+    ("tell me about both", "The PS orientation is free to attend, while the BSS orientation costs money.", False),
     ("What if PS does not work for me?", "You can repeat the PS program free of cost.", True)])
 def test_only_what_is_free_is_called_free(make_agent, question, answer, spoken):
     agent = make_agent(plan(say=answer, facts=["ps_orientation", "bss_orientation", "ps_refund"]))
     agent.overviewed = agent.offered = True
     assert (answer in agent.reply(question)) is spoken
+
+
+@pytest.mark.parametrize("question, program, told", [
+    ("What exactly is the cost for the orientation?", "", ("costs 249 rupees", "Scale-Up Shastra orientation is free")),
+    ("is the orientation free", "ps_", ("costs 249 rupees",)), ("is the orientation free", "bss_", ("orientation is free",)),
+    ("how much is the Productivity Shastra orientation", "bss_", ("costs 249 rupees",)), ("orientation की fees कितनी है?", "ps_", ("249 रुपये",)),
+    ("क्या ये orientation free है?", "", ("249 रुपये", "orientation free है"))])
+def test_the_price_of_the_orientation_is_not_left_to_a_model(make_agent, question, program, told):
+    agent = make_agent(plan(say="A colleague will confirm it."))
+    agent.overviewed, agent.program = True, program
+    said = agent.reply(question)
+    assert all(part in said for part in told) and "colleague" not in said and not agent.fake.seen and not agent.faults
+    assert len(told) == 2 or not ("249" in said and "is free" in said)
+
+
+@pytest.mark.parametrize("text", ["I am free after the orientation", "what is the program fee after the orientation?", "what does it cost?", "what is covered in the orientation?"])
+def test_other_questions_are_not_the_price_of_the_orientation(text):
+    assert not rules.asks_the_orientation_price(text)
+
+
+def test_nothing_is_called_booked(make_agent):
+    agent = make_agent(plan(action="meeting", say="I’ve booked a Google Meet with Mitul or Rohan for today."))
+    agent.overviewed = agent.offered = True
+    agent.when, agent.asking, agent.outcome = datetime.now(IST) + timedelta(days=1), "email", "meeting"
+    assert "booked" not in agent.reply("I said post 4 PM please note that properly")
 
 
 def test_the_repeated_end_of_an_address_does_no_harm(make_agent):

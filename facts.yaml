@@ -39,6 +39,11 @@ spoken_fees:
   ps_: ["The PS fee is 35 thousand rupees plus GST.", "PS की fee 35 हज़ार रुपये plus GST है।"]
   bss_: ["The BSS fee is 2 lakh 97 thousand rupees plus GST, or it can be paid in instalments.", "BSS की fee 2 लाख 97 हज़ार रुपये plus GST है, या instalments में भी दे सकते हैं।"]
 
+# The same for "what does the orientation cost?". Keep it equal to ps_orientation and bss_orientation above.
+spoken_orientation_fees:
+  ps_: ["The Productivity Shastra orientation costs 249 rupees.", "Productivity Shastra orientation की fee 249 रुपये है।"]
+  bss_: ["The Business Scale-Up Shastra orientation is free.", "Business Scale-Up Shastra orientation free है।"]
+
 # Told until the day has passed, then forgotten. Update from businessscaleupshastra.com/workshop
 next_sessions:
   bss_next_orientation: 2027-01-08 16:30

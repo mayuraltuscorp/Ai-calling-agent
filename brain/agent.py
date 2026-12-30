@@ -263,6 +263,8 @@ class Agent:
         stop = rules.stop_request(text)
         if stop:
             return {"action": stop, "say": ""}
+        if rules.asks_the_orientation_price(text):  # one costs money and the other does not, so it is not left to a model
+            return {"action": "continue", "say": self._fees(text, "spoken_orientation_fees"), "facts": ["ps_orientation", "bss_orientation"]}
         if self.asking:
             step = self._email_step(text)
             if step:
@@ -353,11 +355,11 @@ class Agent:
             said.append(self._line("offer"))
         return self._agent_says(" ".join(said))
 
-    def _fees(self, text: str) -> str:
+    def _fees(self, text: str, table: str = "spoken_fees") -> str:
         both = re.search(r"दोनों|both", text, re.I)
         program = None if both else rules.program_named(text) or self.program
         hindi = (self._language(text) or ("hi" if self.hindi else "en")) == "hi"
-        return " ".join(line[hindi] for name, line in KNOWLEDGE["spoken_fees"].items() if program in (None, "", name))
+        return " ".join(line[hindi] for name, line in KNOWLEDGE[table].items() if program in (None, "", name))
 
     def _language(self, text: str) -> str | None:
         """The language stays until a sentence is clearly in the other one. None: Hindi typed in English letters."""
@@ -501,7 +503,7 @@ class Agent:
             say = without(BOOKED, say)
             ask = self._line("offer")
         elif self.asking:
-            say = without(SEND, say)
+            say = without(BOOKED, without(SEND, say))
             say = " ".join(s for s in re.split(r"(?<=[.?!\u0964])\s+", say) if not re.search(r"mail|मेल|\?", s, re.I))
             if plan.get("email") == "no":
                 return self._agent_says(f"{say} {self._email_over('email_skip')}")
@@ -703,12 +705,15 @@ class Agent:
     def _not_free(self, sentence: str, named: list[str]) -> str | None:
         """An orientation is only called free if its own fact says so. Repeating a program is another matter."""
         about = f"{self.transcript[-1]['text']} {sentence}"
-        if not re.search(r"\bfree (?!up|time)|\bfree\b[.,]?$|\bno (cost|charge|fee)|फ्री|मुफ्त", sentence, re.I) or re.search(r"repeat|दोबारा", sentence, re.I) \
-                or not re.search(r"orientation|session|seat|attend|ओरि", about, re.I):
+        if re.search(r"repeat|दोबारा", sentence, re.I) or not re.search(r"orientation|session|seat|attend|ओरि", about, re.I):
             return None
-        program = rules.program_named(sentence) or self.program
-        programs = [program] if program else [p for p in ("ps_", "bss_") if f"{p}orientation" in named] or ["ps_", "bss_"]
-        return None if all("free" in FACTS[f"{p}orientation"] for p in programs) else "free orientation"
+        for part in re.split(r"[,;]|\b(?:while|whereas|but|and)\b|जबकि|लेकिन|और", sentence):  # "BSS is free, while PS costs ..."
+            if re.search(r"\bfree (?!up|time)|\bfree\b[.!]?\s*$|\bno (cost|charge|fee)|फ्री|मुफ्त", part, re.I):
+                program = rules.program_named(part) or rules.program_named(sentence) or self.program
+                programs = [program] if program else [p for p in ("ps_", "bss_") if f"{p}orientation" in named] or ["ps_", "bss_"]
+                if not all("free" in FACTS[f"{p}orientation"] for p in programs):
+                    return "free orientation"
+        return None
 
     def _other_program(self, sentence: str) -> str | None:
         """They asked about PS and the answer is about BSS, or the other way round."""
