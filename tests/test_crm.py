@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from crm import resolution
+from crm import fetch, resolution
 from brain.agent import Models
 from config import settings
 from conftest import FakeModel
@@ -320,3 +320,11 @@ def test_a_result_is_marked_once_the_crm_has_it(tmp_path):
     with pytest.raises(Refused):  # one value is refused for good, but the note is there
         send(file, connect(FakeCRM(refuse_resolution=True)), models())
     assert unsent(tmp_path) == [] and json.loads(file.read_text(encoding="utf-8"))["in_crm"] is True
+
+
+def test_what_the_crm_knows_about_a_reference():
+    lead = fetch.to_lead({**LEAD, "custom_data": {"introducer_name_f9cd6d": " Asha Mehta ", "nature_of_business_91d03a": "Consulting", "company_name_d8": "", "company_name": "Sharma Steel"}})
+    assert (lead["introducer"], lead["business"], lead["company"]) == ("Asha Mehta", "Consulting", "Sharma Steel")
+    for empty in ("", "Na", "N/A", "-", None):
+        assert fetch.to_lead({**LEAD, "custom_data": {"introducer_name_f9cd6d": empty}})["introducer"] is None
+    assert fetch.to_lead({**LEAD, "custom_data": None})["introducer"] is None

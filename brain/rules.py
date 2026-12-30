@@ -280,6 +280,16 @@ def asks_who_calls(text: str) -> bool:
                           r"|\bkis baare me|\bkaun bol", text, re.I))
 
 
+def is_busy(text: str) -> bool:
+    return bool(re.search(r"\bbusy\b|\bin a meeting\b|\bdriving\b|\bcall (me )?(back|later)\b|\b(not|no) (a good )?time\b|बिज़ी|बिजी|व्यस्त|meeting में|मीटिंग में|बाद में", text, re.I))
+
+
+def is_somebody_else(text: str) -> bool:
+    """The answer to "am I speaking with ...?" when it is another person."""
+    return says_no(text) or bool(re.search(r"^\W*(no|nahi|नहीं)\b|\b(he|she|they)('s| is| are|'re) (not|out|away|busy|in a|travel)|\bnot (here|available|in the office)\b"
+                                           r"|\b(his|her|their) (wife|husband|brother|sister|son|daughter|assistant|secretary|colleague|manager)\b|(वो|वह|सर|मैडम|sir|madam) .{0,20}(नहीं|बाहर|busy|meeting)", text, re.I))
+
+
 def will_not_tell(text: str) -> bool:
     """They do not want to talk about their business. "I cannot share work with my team" is a challenge, not a refusal."""
     return len(text.split()) <= 20 and not re.search(r"\b(did|could)(n't| not)|\b(work|staff|team|employees?|tasks?)\b", text, re.I) and bool(re.search(
@@ -299,6 +309,20 @@ def decides_later(text: str) -> bool:
 def wants_details(text: str) -> bool:
     return bool(re.search(r"\b(share|send|mail|give)\b.{0,40}\b(details?|brochure|information)\b.{0,25}\b(e.?mail|mail|whats.?app|message)\b"
                           r"|\b(send|mail)\b.{0,20}\b(details?|brochure)\b|(details?|brochure|जानकारी).{0,25}भेज", text, re.I))
+
+
+_SOFTWARE = re.compile(r"\bsoftwares?\b|\b(erp|wms|crm|hrms|saas)\b|सॉफ्टवेयर|सॉफ़्टवेयर", re.I)
+
+
+def asks_the_software_price(text: str) -> bool:
+    return bool(_SOFTWARE.search(text) and _PRICE.search(text)) and len(text.split()) <= 14
+
+
+def asks_our_software(text: str) -> bool:
+    """"Which software do you offer?", not "which software do you mean?" and not what they use themselves."""
+    return bool(_SOFTWARE.search(text) and len(text.split()) <= 14 and re.search(
+        r"\b(do|can|will|would) (you|altus)\b.{0,25}\b(provide|offer|have|make|build|sell|give|develop|support)\b|\b(you|altus) (provide|offer|make|build|sell|give|develop)\b"
+        r"|आप.{0,30}(देते|देती|बनाते|बनाती|provide|offer|मिल)", text, re.I) and not re.search(r"\b(we|i) (use|have|already)\b", text, re.I))
 
 
 def asks_our_areas(text: str) -> bool:

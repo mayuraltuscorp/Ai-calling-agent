@@ -108,6 +108,20 @@ The agent uses the Marketplace Leads API. To move from the test CRM to the real 
 These requests are used: `GET leads`, `GET leads/{id}`, `GET leads/{id}/notes`, `PATCH leads/{id}` with `resolution_name`,
 `follow_up_at` or `email`, and `POST leads/{id}/notes`. Test the connection with `python -m crm.fetch`, which changes nothing.
 
+## Leads that somebody referred
+
+The agent opens a call in one of two ways. The lead in the CRM decides which one:
+
+| Custom field of the lead | What the agent does with it |
+|---|---|
+| `introducer_name...` | Filled: the agent first asks for the lead by name, then says who gave the reference. Empty: the normal cold call |
+| `nature_of_business...` | The agent does not ask what the business does. It asks which software they use and how they work |
+| `company_name...` | Named in that question |
+
+The CRM adds a code to these names, for example `introducer_name_f9cd6d`. Only the beginning counts, so another code needs no change.
+If the introducer is CA Manan Vasa, the agent says that he leads Altus Corp. The introducer is only named after the right person has
+answered. These names are not sent to the AI provider.
+
 ## Which leads are called
 
 Fresh leads first, the newest at the top. Then leads whose follow-up is due. Everyone else is left out:

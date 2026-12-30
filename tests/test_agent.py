@@ -993,3 +993,88 @@ def test_a_founder_who_chose_ps_is_not_asked_about_software(make_agent):
     agent.overviewed = True
     assert agent.reply("Productivity Shastra sounds closer").endswith(LINES["useful"][0])
     assert "software or automation they already use" not in agent.fake.seen[0]["messages"][0]["content"]
+
+
+REFERRED = {"id": "r-1", "name": "Rahul Sharma", "introducer": "Asha Mehta", "company": "Sharma Steel", "business": "steel trading"}
+
+
+def test_a_cold_call_opens_as_before(make_agent):
+    for lead in (None, {"id": "x", "name": "Rahul Sharma", "company": "Sharma Steel", "business": "steel trading"}):
+        assert make_agent(lead=lead).opening == LINES["opening"][0]
+
+
+def test_a_reference_is_told_to_the_right_person_and_the_known_business_is_not_asked(make_agent):
+    agent = make_agent(plan(say="Then the numbers live in 2 places.", ask="How does an order run through your day?", notes={"software": "Tally and Excel"}), lead=REFERRED)
+    assert agent.opening.endswith("Am I speaking with Rahul Sharma?") and "AI assistant" in agent.opening and "transcribed" in agent.opening and "Asha" not in agent.opening
+    assert agent.reply("yes, speaking") == LINES["reference"][0].format(who="Asha Mehta")
+    assert agent.reply("yes, go ahead") == "As I understand, Sharma Steel is in steel trading. Which software or tools do you use for the daily work?"
+    assert not agent.fake.seen
+    agent.reply("Tally and Excel")
+    sent = json.dumps(agent.fake.seen[0], ensure_ascii=False)
+    assert "do not ask what it does" in sent and "steel trading" in sent and "Asha" not in sent and "Rahul" not in sent
+    assert agent.reply("where did you get my number?").startswith("Asha Mehta gave us your reference.") and not agent.unanswered
+
+
+def test_a_reference_in_hindi_and_without_a_known_business(make_agent):
+    agent = make_agent(plan(language="hi", say="", ask="आपका business क्या करता है?"), lead={**REFERRED, "business": None})
+    assert agent.reply("हाँ जी बोल रहा हूँ") == LINES["reference"][1].format(who="Asha Mehta")
+    assert agent.reply("हाँ बोलिए") == "आपका business क्या करता है?"
+    assert "do not ask what it does" not in agent.fake.seen[0]["messages"][0]["content"]
+
+
+@pytest.mark.parametrize("name", ["Manan Vasa", "CA Manan sir", "manan"])
+def test_the_direct_reference_of_the_founder(make_agent, name):
+    assert make_agent(lead={**REFERRED, "introducer": name}).reply("yes").startswith("CA Manan Vasa, who leads Altus Corp, gave us your reference.")
+    assert make_agent(lead={**REFERRED, "introducer": name}).reply("हाँ जी मैं बोल रहा हूँ").startswith("Altus Corp को lead करने वाले CA Manan Vasa ने हमें आपका reference दिया है।")
+
+
+@pytest.mark.parametrize("text", ["no, he is out of the office", "नहीं, वो बाहर हैं", "this is his brother", "she is not here"])
+def test_somebody_else_does_not_hear_about_the_reference(make_agent, text):
+    tomorrow = datetime.now(IST).replace(hour=16, minute=0) + timedelta(days=1)
+    agent = make_agent(plan(action="continue", say="We help business owners.", ask="Which program sounds closer?"),
+                       plan(action="callback", when=f"{tomorrow:%Y-%m-%dT%H:%M}"), lead=REFERRED)
+    said = agent.reply(text) + agent.reply("what is it about?") + agent.reply("tomorrow at 4 pm")
+    assert "Asha" not in said and "program" not in said and "business" not in agent.notes
+    assert agent.outcome == "callback" and agent.when.hour == 16
+
+
+def test_the_right_person_comes_to_the_phone_after_all(make_agent):
+    agent = make_agent(lead=REFERRED)
+    agent.reply("no, one second, I will give him the phone")
+    assert agent.reply("hello") == LINES["reference"][0].format(who="Asha Mehta")
+
+
+def test_a_referred_person_who_is_busy_is_asked_for_a_better_time(make_agent):
+    agent = make_agent(plan(action="callback"), lead=REFERRED)
+    assert agent.reply("yes, but I am in a meeting") == LINES["when"][0] and agent.outcome == "callback"
+
+
+def test_no_more_calls_comes_before_everything(make_agent):
+    agent = make_agent(lead=REFERRED)
+    agent.reply("don't call me again")
+    assert agent.ended and agent.outcome == "opt_out"
+    agent = make_agent(lead=REFERRED)
+    agent.reply("wrong number")
+    assert agent.ended and agent.outcome == "wrong_number"
+
+
+def test_a_referred_person_hears_how_we_support_them_before_the_offer(make_agent):
+    from brain.agent import KNOWLEDGE
+    for lead, told in ((REFERRED, True), (None, False)):
+        agent = make_agent(plan(action="offer", interest="hot", say=""), lead=lead)
+        agent.overviewed, agent.program, agent.reference = True, "bss_", "told" if lead else ""
+        said = agent.reply("yes, I like it")
+        assert (KNOWLEDGE["spoken_support"]["bss_"][0] in said) == told and said.endswith(LINES["offer"][0])
+
+
+def test_our_software_is_named_and_its_price_is_left_to_a_colleague(make_agent):
+    agent = make_agent()
+    agent.overviewed = agent.offered = True
+    assert "ERP, WMS, CRM and HRMS" in agent.reply("what software do you provide?")
+    said = agent.reply("what does the software cost?")
+    assert said.startswith(LINES["colleague"][0]) and "rupees" not in said and "what does the software cost?" in agent.unanswered and not agent.fake.seen
+
+
+@pytest.mark.parametrize("text", ["which software do you mean?", "we use a CRM", "my staff does not use the software", "what are the fees?", "do you have an orientation?"])
+def test_other_words_about_software_are_no_question_about_ours(text):
+    assert not rules.asks_our_software(text) and not rules.asks_the_software_price(text)

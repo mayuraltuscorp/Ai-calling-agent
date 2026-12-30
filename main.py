@@ -51,6 +51,10 @@ def chat(crm: CRM | None = None, lead: dict | None = None) -> None:
     print(f"\nOutcome: {result['outcome']}, interest: {result['interest']}\n{result['summary']}")
 
 
+def by_reference(lead: dict) -> str:
+    return f", reference from {lead['introducer']}" if lead.get("introducer") else ""
+
+
 class Terminal:
     """Where the person who starts the calls sits. The CRM has its own version in crm/service.py."""
 
@@ -75,7 +79,7 @@ class Terminal:
     async def agrees_to_all(self, leads: list[dict], left_out: dict[str, int]) -> bool:
         """Shows who will be called, and asks once for all of them."""
         for number, lead in enumerate(leads, 1):
-            print(f"  {number}. {lead['name'] or '(no name)'}, phone ending {normalise_phone(lead['phone'])[-4:]}, {lead['standing']}")
+            print(f"  {number}. {lead['name'] or '(no name)'}, phone ending {normalise_phone(lead['phone'])[-4:]}, {lead['standing']}{by_reference(lead)}")
         print("Not called now: " + (", ".join(f"{count} {reason}" for reason, count in left_out.items()) or "nobody"))
         if not leads:
             return False
@@ -84,7 +88,7 @@ class Terminal:
 
     def next(self, lead: dict) -> None:
         self.problem, self.result = "", None
-        print(f"\n==== {lead['name'] or lead['id']} ====")
+        print(f"\n==== {lead['name'] or lead['id']}{by_reference(lead)} ====")
 
     def ringing(self, phone_call: PhoneCall) -> None:
         pass
@@ -338,7 +342,7 @@ def main() -> int:
         if args.crm:
             crm, phones = CRM(), [normalise_phone(args.to)] if args.to else None if args.chat else may_ring()
             lead = crm.remember(crm.chosen_lead(args.lead, args.chat) if args.lead else crm.next_lead(phones, blocked_numbers()))
-            print(f"CRM        ok: next is {lead['name'] or lead['id']} ({lead['standing']}), product {lead['product']}, "
+            print(f"CRM        ok: next is {lead['name'] or lead['id']} ({lead['standing']}{by_reference(lead)}), product {lead['product']}, "
                   f"stage {lead['stage']}")
             if args.chat:
                 chat(crm, lead)
