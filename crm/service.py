@@ -1,10 +1,9 @@
-"""The CRM's "Call with AI" button talks to this. It starts one call at a time and says how the call is going.
+"""The API that the CRM uses. It starts the calls and says how they are going. How to use it: docs/api.md
 
-    python -m crm.service      then the CRM's server sends its requests to http://127.0.0.1:8000
+    python -m crm.service      then send requests to http://127.0.0.1:8000
 
-A call from here takes the same steps as "python main.py --crm": the same checks, the same limits on who may be called,
-the same agent. Only the CRM's server knows AGENT_KEY, so only it can start a call; who may press the button is
-decided in the CRM. This listens on the computer itself only, so the CRM has to run on the same server.
+A call from here takes the same steps as "python main.py --all" or "--crm": the same checks, the same rules on who may be
+called, the same agent. One call runs at a time. Only who knows AGENT_KEY can use it.
 """
 import asyncio
 import logging
@@ -21,7 +20,7 @@ import main
 from config import normalise_phone, settings
 from crm.fetch import CRM, CRMError
 from crm.update import OUTCOMES
-from phone.caller import why_not
+from phone.caller import blocked_numbers, why_not
 
 log = logging.getLogger(__name__)
 MIN_KEY = 32
@@ -38,57 +37,87 @@ def knows_the_key(request: Request) -> None:
 
 
 class Desk(main.Terminal):
-    """The one call that is running, or the last one."""
+    """What runs now, or what ran last: one call, or a run through every lead that is waiting."""
 
     def __init__(self):
+        super().__init__()
         self.task: asyncio.Task | None = None
-        self.clear("")
+        self.run: dict | None = None
+        self.clear()
 
-    def clear(self, lead_id: str) -> None:
-        self.lead_id, self.name, self.steps, self.phone_call, self.result, self.problem = lead_id, "", [], None, None, ""
+    def clear(self, lead_id: str = "", name: str = "") -> None:
+        self.lead_id, self.name, self.step, self.problem = lead_id, name, "", ""
+        self.phone_call = self.result = None
 
     @property
     def busy(self) -> bool:
         return self.task is not None and not self.task.done()
 
-    # What main.call tells the person who started it. The agreement was given in the CRM.
+    # ---- what main.py tells the person who started it ----
+
     def say(self, text: str) -> None:
-        self.steps.append(text.strip())
+        self.step = text.strip()
+        self.remember(self.step)
 
     async def agrees(self) -> bool:
-        return True
+        return True  # "agreed" came with the request
+
+    async def agrees_to_all(self, leads: list[dict], left_out: dict[str, int]) -> bool:
+        self.run |= {"total": len(leads), "left_out": left_out}
+        return bool(leads)
+
+    def next(self, lead: dict) -> None:
+        self.clear(lead["id"], lead["name"] or "")
 
     def ringing(self, phone_call) -> None:
         self.phone_call = phone_call
 
-    def finished(self, result: dict) -> None:
-        self.result = result
+    def over(self) -> None:
+        self.run["called"] += self.result is not None
+        self.run["calls"].append({"lead_id": self.lead_id, "name": self.name, "problem": self.problem, "result": self.outcome()})
 
-    def start(self, lead_id: str) -> None:
+    # ---- what the CRM asks for ----
+
+    def start(self, work) -> None:
         """Nothing is awaited in here, so two clicks cannot start two calls."""
         if self.busy:
             raise HTTPException(409, "A call is already running.")
+        self.stopping = False
+        self.task = asyncio.create_task(self._guard(work))
+
+    def start_one(self, lead_id: str) -> None:
+        self.start(self._one)
+        self.run = None
         self.clear(lead_id)
-        self.task = asyncio.create_task(self._run())
 
-    def fetch(self) -> tuple[CRM, dict]:
-        crm = CRM()
-        return crm, crm.remember(crm.chosen_lead(self.lead_id))
+    def start_all(self, most: int | None) -> None:
+        self.start(self._all)
+        self.run = {"most": most, "total": 0, "called": 0, "left_out": {}, "calls": [], "ended": ""}
+        self.clear()
 
-    async def _run(self) -> None:
+    async def _guard(self, work) -> None:
         try:
-            crm, lead = await asyncio.to_thread(self.fetch)
-            self.name, phone = lead["name"] or "", normalise_phone(lead["phone"])
-            reasons = why_not(phone)
-            if reasons:
-                self.problem = "; ".join(reasons)
-            elif await main.call(phone, crm, lead, False, desk=self) != 0:
-                self.problem = "\n".join(s for s in self.steps if "NOT READY" in s or s.startswith("Not called")) or "The call did not start."
+            await work()
         except (CRMError, httpx.HTTPError) as error:
             self.problem = str(error) or type(error).__name__
         except Exception as error:  # the CRM must show it, and the next call must be possible
             log.exception("the call failed")
             self.problem = f"Unexpected problem: {type(error).__name__}. Details are in the program's window."
+        if self.run and not self.run["ended"]:
+            self.run["ended"] = f"Stopped: {self.problem}"
+
+    async def _one(self) -> None:
+        crm = CRM()
+        lead = await asyncio.to_thread(lambda: crm.remember(crm.chosen_lead(self.lead_id)))
+        self.name, phone = lead["name"] or "", normalise_phone(lead["phone"])
+        reasons = why_not(phone)
+        if reasons:
+            self.problem = "; ".join(reasons)
+        elif await main.call(phone, crm, lead, False, self) != 0:
+            self.problem = self.problem or "The call did not start."
+
+    async def _all(self) -> None:
+        self.run["ended"] = await main.call_all(CRM(), self, self.run["most"])
 
     def stage(self) -> str:
         if not self.task:
@@ -99,27 +128,37 @@ class Desk(main.Terminal):
             if self.phone_call.done.is_set():
                 return "saving"
             return "talking" if self.phone_call.streaming else "ringing"
-        return "finished" if self.result else "failed"
+        return "failed" if self.problem and not (self.run and self.run["called"]) else "finished"
+
+    def outcome(self) -> dict | None:
+        r = self.result
+        return r and {
+            "outcome": OUTCOMES.get(r["outcome"], r["outcome"]), "interest": r["interest"], "summary": r["summary"],
+            "resolution": r.get("resolution"), "follow_up_at": r["follow_up_at"], "email": r["email"],
+            "email_confirmed": r["email_confirmed"], "seconds": round(r["seconds"]), "saved": r["saved"]}
 
     def state(self) -> dict:
-        agent = self.phone_call.agent if self.phone_call else None
-        answered = self.phone_call.streaming if self.phone_call else False
-        state = {"lead_id": self.lead_id, "stage": self.stage(), "name": self.name, "step": self.steps[-1] if self.steps else "", "problem": self.problem,
-                 "talk": [{"speaker": t["speaker"], "text": t["text"]} for t in list(agent.transcript)] if answered else []}
-        if self.result:
-            r = self.result
-            waits = [t["hear"] + t["think"] + t["voice"] for t in r["timings"]]
-            state["result"] = {
-                "outcome": OUTCOMES.get(r["outcome"], r["outcome"]), "interest": r["interest"], "summary": r["summary"],
-                "resolution": r.get("resolution"), "follow_up_at": r["follow_up_at"], "email": r["email"], "email_confirmed": r["email_confirmed"],
-                "seconds": round(r["seconds"]), "faults": r["faults"], "saved": r["saved"],
-                "silence": f"{sum(waits) / len(waits):.1f}s on average, {max(waits):.1f}s at most" if waits else ""}
-        return state
+        answered = self.phone_call and self.phone_call.streaming
+        talk = list(self.phone_call.agent.transcript) if answered else []
+        return {"stage": self.stage(), "lead_id": self.lead_id, "name": self.name, "step": self.step, "problem": self.problem,
+                "talk": [{"speaker": turn["speaker"], "text": turn["text"]} for turn in talk], "result": self.outcome(),
+                "run": self.run and {**self.run, "stopping": self.busy and self.stopping}}
 
 
-class Start(BaseModel):
+def who_is_waiting() -> dict:
+    leads, left_out = CRM().waiting(main.may_ring(), blocked_numbers())
+    return {"waiting": [{"lead_id": lead["id"], "name": lead["name"], "company": lead["company"], "standing": lead["standing"],
+                         "follow_up_at": lead["next_follow_up_at"]} for lead in leads], "left_out": left_out}
+
+
+class One(BaseModel):
     lead_id: str = Field(min_length=1)
     agreed: bool = False
+
+
+class Everyone(BaseModel):
+    agreed: bool = False
+    most: int | None = Field(None, ge=1)
 
 
 def make_app() -> FastAPI:
@@ -129,20 +168,40 @@ def make_app() -> FastAPI:
     async def life(app: FastAPI):
         yield
         if desk.busy:
+            desk.stopping = True
             print("A call is still running. Its result is saved before the program stops...")
             await asyncio.gather(desk.task, return_exceptions=True)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=life, dependencies=[Depends(knows_the_key)])
 
-    @app.get("/api/state")
-    async def state():
-        return desk.state()
+    def need(agreed: bool) -> None:
+        if not agreed:
+            raise HTTPException(400, "Confirm with \"agreed\": true that the people agreed to an AI call that is transcribed.")
+
+    @app.get("/api/leads")
+    async def leads():
+        try:
+            return await asyncio.to_thread(who_is_waiting)
+        except CRMError as error:
+            raise HTTPException(502, f"The CRM did not answer: {error}")
+
+    @app.post("/api/run")
+    async def run_all(body: Everyone):
+        need(body.agreed)
+        desk.start_all(body.most)
+        return {"ok": True}
+
+    @app.post("/api/stop")
+    async def stop():
+        if not (desk.busy and desk.run):
+            raise HTTPException(409, "No run is going on.")
+        desk.stopping = True
+        return {"ok": True}
 
     @app.post("/api/call")
-    async def call(body: Start):
-        if not body.agreed:
-            raise HTTPException(400, "Confirm that the owner of the phone agreed to this call.")
-        desk.start(body.lead_id)
+    async def call(body: One):
+        need(body.agreed)
+        desk.start_one(body.lead_id)
         return {"ok": True}
 
     @app.post("/api/end")
@@ -151,6 +210,10 @@ def make_app() -> FastAPI:
             raise HTTPException(409, "Nobody is on the phone.")
         await desk.phone_call.end()
         return {"ok": True}
+
+    @app.get("/api/state")
+    async def state():
+        return desk.state()
 
     return app
 
@@ -161,8 +224,9 @@ def run() -> int:
     if not_ready():
         print(f"The service cannot start: {not_ready()}")
         return 1
-    print(f"Waiting for the CRM at http://127.0.0.1:{settings.agent_port}. Ctrl+C stops it.")
-    uvicorn.run(make_app(), host="127.0.0.1", port=settings.agent_port, log_level="warning")
+    who = "EVERY CRM LEAD, except DND" if settings.call_all_leads else "only the numbers in LIVE_ALLOWED_NUMBERS"
+    print(f"Waiting for the CRM at http://{settings.agent_host}:{settings.agent_port}. It may call {who}. Ctrl+C stops it.")
+    uvicorn.run(make_app(), host=settings.agent_host, port=settings.agent_port, log_level="warning")
     return 0
 
 

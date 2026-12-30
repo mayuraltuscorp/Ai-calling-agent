@@ -1,15 +1,15 @@
 # Altus voice agent
 
-An AI assistant that phones business owners for Altus Corp, in English or Hindi. It takes a lead from the company CRM,
-calls them, finds out what their business struggles with, explains the two orientations, and agrees a time for a talk
-with the team. Then it saves the result back to the CRM.
+An AI assistant that phones business owners for Altus Corp, in English or Hindi. It takes the leads from the company CRM
+and calls them one after another. In each call it finds out what the business struggles with, explains the two
+orientations, and agrees a time for a talk with the team. Then it saves the result to the lead in the CRM.
 
-> **Status: test version.** It works on test leads and your own phone. It is not ready for real customers yet, see
-> [Before real customers](#before-real-customers).
+> **Status: tested with the test CRM and our own phones.** Read [Before real customers](#before-real-customers) before you
+> connect the real CRM.
 
-**On this page:** [How it works](#how-it-works) · [Set up](#set-up) · [Commands](#commands) ·
-[What is in this repo](#what-is-in-this-repo) · [Where to change things](#where-to-change-things) ·
-[The button in the CRM](#the-button-in-the-crm) · [If something goes wrong](#if-something-goes-wrong) · [Safety](#safety) · [Working on it together](#working-on-it-together)
+**On this page:** [How it works](#how-it-works) · [Set up](#set-up) · [The public address](#the-public-address) ·
+[Commands](#commands) · [Connect the CRM](#connect-the-crm) · [What is in this repo](#what-is-in-this-repo) ·
+[Where to change things](#where-to-change-things) · [If something goes wrong](#if-something-goes-wrong) · [Safety](#safety)
 
 ## How it works
 
@@ -32,13 +32,12 @@ More detail, such as how it reacts to voicemail or a busy person: [docs/details.
 
 ## Set up
 
-You need Windows and Python 3.11 or newer. Run these once, in Command Prompt, in this folder:
+You need Python 3.11 or newer. Run these once, in Command Prompt, in this folder:
 
 ```
 python -m venv venv
 venv\Scripts\activate
 pip install -r requirements.txt
-winget install --id Cloudflare.cloudflared
 copy .env.example .env
 ```
 
@@ -48,8 +47,9 @@ Then open `.env` and fill it in. Each line has a comment that explains it. You n
 |---|---|---|
 | Plivo | The phone line, and the agent's hearing and voice | `PLIVO_...` |
 | Groq | The AI model that does the thinking | `LLM_API_KEY` |
-| Altus CRM | The leads; only needed for `--crm` | `CRM_...` |
-| Your permission | Which phones may ring, and who approved it | `LIVE_...` |
+| Altus CRM | The leads | `CRM_...` |
+| Your permission | Who may be called, and who approved it | `LIVE_...`, `CALL_ALL_LEADS` |
+| A public address | Plivo reaches the agent through it | `PUBLIC_BASE_URL`, see below |
 
 `.env` is private and never goes to GitHub. Ask the team for the keys or create your own.
 
@@ -59,58 +59,50 @@ Finally, check that everything is ready. Nothing rings:
 python main.py --check
 ```
 
+## The public address
+
+During a call, Plivo must reach this program over https. On a laptop, a free ngrok account gives you a fixed address:
+
+1. Sign up at https://dashboard.ngrok.com and run `winget install Ngrok.Ngrok`.
+2. Run `ngrok config add-authtoken YOUR_TOKEN` once, with the token from the ngrok dashboard.
+3. Run `ngrok http 8011` and leave that window open while you make calls.
+4. Copy the `https://...` address it shows into `.env` as `PUBLIC_BASE_URL`. It stays the same.
+
+On a server, use an address of the company instead: [docs/api.md](docs/api.md#the-address-for-plivo).
+If `PUBLIC_BASE_URL` is empty, each call opens a temporary Cloudflare address (`winget install --id Cloudflare.cloudflared`).
+On some days those do not work.
+
 ## Commands
 
 Open Command Prompt in this folder and run `venv\Scripts\activate` first, each time.
 
 | Command | What it does | Does a phone ring? |
 |---|---|---|
-| `python main.py --chat` | Talk to the agent by typing. The best way to try a change | No |
+| `python main.py --all` | **The whole flow:** fetches the leads, calls everyone who is waiting, updates each lead | **Yes** |
+| `python main.py --crm` | The same for the next lead only. Add `--lead ID` to choose the lead | **Yes** |
+| `python main.py` | Calls your own phone, without the CRM | **Yes** |
+| `python -m crm.service` | Waits for the CRM to start the calls, see [Connect the CRM](#connect-the-crm) | When the CRM says so |
 | `python main.py --check` | Tests every service | No |
-| `python -m crm.service` | Waits for the [button in the CRM](#the-button-in-the-crm) | When somebody presses it |
-| `python main.py` | Calls the number in `LIVE_ALLOWED_NUMBERS` | **Yes** |
-| `python main.py --crm` | Calls the next CRM lead, then updates that lead | **Yes** |
+| `python main.py --chat` | Talk to the agent by typing. The best way to try a change | No |
+| `python main.py --crm --chat` | Practises with a lead by typing. **Updates the lead**; needs `CRM_IS_TEST=true` | No |
 | `python -m crm.fetch` | Lists the newest leads. Changes nothing | No |
 | `python -m crm.update calls\<file>.json` | Sends a saved result to the CRM again. The note is never added twice | No |
 | `python -m pytest` | Runs the tests. No internet needed | No |
 
-You can add these to `main.py`:
+`--all` shows who will be called and asks once before it starts. Add `--most 5` to stop after five calls. Ctrl+C lets the
+running call end first. `--to NUMBER` chooses the phone if `LIVE_ALLOWED_NUMBERS` holds more than one.
 
-| Option | What it does |
-|---|---|
-| `--to NUMBER` | Which phone to use. Needed without `--crm` if `LIVE_ALLOWED_NUMBERS` holds more than one number |
-| `--crm --lead ID` | Chooses the lead yourself |
-| `--crm --chat` | Practises the whole CRM flow by typing. **Updates the lead**; needs `CRM_IS_TEST=true` |
-| `--crm --stand-in` | Rings your own phone instead of the lead's. **Updates the lead**; needs `CRM_IS_TEST=true` |
-| `--gemini` | Uses only Gemini, to save Groq's daily requests |
+**Who is called:** with `CALL_ALL_LEADS=true`, every lead except those marked DND. With `false`, only leads whose number is
+in `LIVE_ALLOWED_NUMBERS`. Use `false` for testing. The full rules: [docs/api.md](docs/api.md#which-leads-are-called).
 
 Every call is saved in `calls/` with its transcript. That folder is private and stays on your computer.
 
-## The button in the CRM
+## Connect the CRM
 
-The team starts calls from the lead page in the CRM. There is no separate page and no separate login: the CRM decides who
-may press the button. Its server then talks to this program, which runs on the same machine.
+The CRM starts the agent through a small API: one request calls every waiting lead, another shows how it is going.
+Everything the developer of the CRM needs is in **[docs/api.md](docs/api.md)**.
 
-1. In `.env`, fill in `AGENT_KEY`. The comment above it shows how to make one. The CRM's server needs the same key.
-2. Run `python -m crm.service`. It listens at http://127.0.0.1:8000, on that machine only.
-
-Every request carries the header `Authorization: Bearer <AGENT_KEY>`:
-
-| Request | What it does | Answer |
-|---|---|---|
-| `POST /api/call` with `{"lead_id": "...", "agreed": true}` | Calls that lead | 409 if a call is already running |
-| `GET /api/state` | Says how the call is going | `lead_id`, `stage`, `problem`, `talk`, `result` |
-| `POST /api/end` | Hangs up | 409 if nobody is on the phone |
-
-The stages are `idle`, `preparing`, `ringing`, `talking`, `saving`, then `finished`, or `failed` with the reason in
-`problem`. `agreed` means that the owner of the phone agreed to an AI call that is transcribed. A call from the CRM follows
-the same rules as `python main.py --crm`.
-
-### A fixed address
-
-Plivo must reach this program during a call. Without a fixed address, each call opens a temporary one at Cloudflare, and on
-some days those do not work. In the company's Cloudflare account, make a tunnel from an address such as
-`https://agent.example.com` to `http://127.0.0.1:8011`, and set that address as `PUBLIC_BASE_URL` in `.env`.
+To move from the test CRM to the real one, change the `CRM_...` lines in `.env`. The code stays the same.
 
 ## What is in this repo
 
@@ -132,9 +124,10 @@ crm/                THE LEADS
   fetch.py            Reads leads and picks who is next
   resolution.py       Picks the activity resolution after the call
   update.py           Saves the result to the lead
-  service.py          What the "Call with AI" button in the CRM talks to
+  service.py          The API that the CRM uses
 
-docs/details.md     How it behaves in detail
+docs/api.md         For the developer who connects the CRM
+docs/details.md     How the agent behaves in a call
 tests/              Checks that run without a phone, the internet or the CRM
 .env.example        Copy this to .env and fill it in
 ```
@@ -158,31 +151,31 @@ After a change, try it with `python main.py --chat` and run `python -m pytest`.
 |---|---|
 | `No module named ...` | Run `venv\Scripts\activate`, then `pip install -r requirements.txt` |
 | `Settings NOT READY: ...` | The rest of the line names the setting in `.env` that is missing or wrong |
-| `cloudflared is missing` | `winget install --id Cloudflare.cloudflared`, then open a new Command Prompt |
+| `cloudflared is missing` | Set a [public address](#the-public-address) |
 | `TOO FEW for a call` | That model's free requests are nearly used up. The agent moves to the next model by itself, but the last one is clearly weaker |
 | `no model has enough requests for a call` | The free requests are used up for now. Try again later |
 | CRM error 401 | The CRM key is wrong. Check `CRM_API_KEY` for a missing letter or an extra `=` |
-| `no lead that may be called is fresh or due` | Every allowed lead was handled already. Choose one with `--lead ID` |
+| `Nobody is waiting for a call`, or `no lead that may be called ...` | The line above it says why each lead is left out. Choose one yourself with `--crm --lead ID` |
 | `The service cannot start` | Fill in `AGENT_KEY` in `.env` |
-| `Cloudflare gave 3 temporary addresses, but none ...` | A fault at Cloudflare, not on your computer. Try again later, or use a [fixed address](#a-fixed-address) |
-| `... does not lead to this computer` | The tunnel of the fixed address is not running, or it does not lead to port 8011 |
+| `Cloudflare gave 3 temporary addresses, but none ...` | A fault at Cloudflare, not on your computer. Set a [public address](#the-public-address) |
+| `... does not lead to this computer` | `ngrok http 8011`, or the tunnel you use, is not running |
+| `only the weakest model is left` | The good models are used up for today. That model is not used for real leads |
 | `CRM NOT updated` | The result is safe in `calls/`. Run the command that is printed below the message |
 | The agent answers other people in the room | It hears them too. Test in a quiet place |
 
 ## Safety
 
-- Only the numbers in `LIVE_ALLOWED_NUMBERS` can ring, only during calling hours, and only after you type yes.
-- "Don't call me again" ends the call, blocks the number and marks the lead in the CRM.
+- Nothing rings until somebody types yes, or the CRM sends `"agreed": true`. Calls are made only during calling hours.
+- A lead marked DND is never called. "Don't call me again" ends the call, blocks the number and marks the lead in the CRM.
 - A price, promise or discount that is not in `facts.yaml` is not spoken. A colleague confirms it instead.
-- What callers say goes to Plivo and to the AI service. On the free plans, call only your own phone, not customers.
+- What callers say goes to Plivo and to the AI service.
 - Never commit `.env` or anything from `calls/`.
 
 ## Before real customers
 
-- A paid AI plan. Groq's free plan allows about 100 requests a day and 8,000 tokens a minute for each model.
-- The office server, next to the CRM. Today the laptop must stay online for the whole call.
-- A [fixed address](#a-fixed-address). The temporary ones do not work every day.
-- The rules for AI sales calls in India.
+- A paid AI plan. Groq's free plan allows about 100 requests a day for each model, which is enough for about 10 calls.
+- A server and a [fixed address](docs/api.md#the-address-for-plivo). A laptop must stay online for the whole call.
+- The rules for AI sales calls in India: the consent of the people, and a number from the 140 series.
 - Confirmation from the company: Business Scale-Up Shastra turnover range and modules, Productivity Shastra hours per
   week, and batch dates. Until then the agent does not answer these.
 - A check of the Hindi wording by a native speaker.

@@ -56,7 +56,10 @@ def why_not(phone: str | None, now: datetime | None = None) -> list[str]:
         if not getattr(settings, name).strip()]
     if not settings.live_calls_enabled:
         reasons.append("LIVE_CALLS_ENABLED is not true in .env")
-    if not 1 <= len(settings.allowed_numbers) <= MAX_NUMBERS:
+    if settings.call_all_leads:
+        if not phone:
+            reasons.append("this is not an Indian mobile number")
+    elif not 1 <= len(settings.allowed_numbers) <= MAX_NUMBERS:
         reasons.append(f"LIVE_ALLOWED_NUMBERS must hold 1 to {MAX_NUMBERS} mobile numbers")
     elif phone not in settings.allowed_numbers:
         reasons.append("this number is not in LIVE_ALLOWED_NUMBERS")

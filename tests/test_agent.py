@@ -481,30 +481,19 @@ def test_letters_said_together_are_part_of_an_address(make_agent):
     assert "after the at sign" in agent.reply("x [unclear] XYZ 5")
 
 
-def test_other_services_join_with_their_own_key(monkeypatch):
-    from config import settings
-    monkeypatch.setattr(settings, "cerebras_api_key", "C")
-    monkeypatch.setattr(settings, "gemini_api_key", "G")
+def test_a_model_without_quota_is_not_asked_again():
     seen = []
 
     def answer(request):
         body = json.loads(request.content)
-        seen.append((request.url.host, body["model"], request.headers["authorization"], body.get("reasoning_effort")))
-        if request.url.host == "api.cerebras.ai":
-            return httpx.Response(402, json={})
+        seen.append((body["model"], request.url.host))
         if body["model"] == "first":
             return httpx.Response(429, headers={"retry-after": "60"}, json={})
-        if "reasoning_effort" in body:
-            return httpx.Response(400, json={})
         return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(plan(say="Hello."))}}]})
     models = Models(httpx.MockTransport(answer))
-    assert models.names == ["cerebras/qwen-3.8-27b", "first", "gemini/gemini-3.8-flash", "second"]
-    assert models.ask("", [])["say"] == "Hello." and models.last == "gemini/gemini-3.8-flash"
-    google = "generativelanguage.googleapis.com"
-    assert seen[0] == ("api.cerebras.ai", "qwen-3.8-27b", "Bearer C", "none") and seen[1][1] == "first" and "C" not in seen[1][2]
-    assert seen[2:] == [(google, "gemini-3.8-flash", "Bearer G", "low"), (google, "gemini-3.8-flash", "Bearer G", None)]
+    assert models.names == ["first", "second"] and models.ask("", [])["say"] == "Hello." and models.last == "second"
     models.ask("", [])
-    assert len(seen) == 5  # the ones without credit or quota are not asked again
+    assert seen == [("first", "api.groq.com"), ("second", "api.groq.com"), ("second", "api.groq.com")]
 
 
 def test_nobody_is_promised_an_email_before_the_offer(make_agent):

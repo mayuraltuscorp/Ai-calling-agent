@@ -195,20 +195,14 @@ def is_plan(answer: dict) -> bool:
 
 class Models:
     """Asks the first model that is available. Each one has its own quota."""
-    SERVICES = {"cerebras/": "https://api.cerebras.ai/v1/", "gemini/": "https://generativelanguage.googleapis.com/v1beta/openai/"}
 
     def __init__(self, transport: httpx.BaseTransport | None = None):
         self.names = [name.strip() for name in settings.llm_model.split(",") if name.strip()]
-        if settings.cerebras_api_key:  # the same model as our first one, without a limit per day
-            self.names.insert(0, f"cerebras/{settings.cerebras_model}")
-        if settings.gemini_api_key:
-            self.names.insert(max(len(self.names) - 1, 0), f"gemini/{settings.gemini_model}")
         self.basic: set[str] = set()  # models that refused the optional settings
         self.resting: dict[str, float] = {}  # model: when to try it again
         self.last, self.left = "", ""  # the model that answered, and its requests left for today
         self.client = httpx.Client(base_url=settings.llm_base_url.rstrip("/") + "/", timeout=6, transport=transport,
                                    limits=httpx.Limits(keepalive_expiry=120),  # no new connection each turn
-                                  
                                    headers={"Authorization": f"Bearer {settings.llm_api_key}"})
 
     def ask(self, system: str, messages: list[dict], valid=is_plan, names: list[str] | None = None) -> dict:
@@ -228,14 +222,14 @@ class Models:
                 continue
             body = {"model": name, "temperature": 0.5, "response_format": {"type": "json_object"},
                     "messages": [{"role": "system", "content": system}, *messages]}
-            effort = "none" if "qwen" in name else "low" if "gpt-oss" in name or "gemini" in name else ""
+            effort = "none" if "qwen" in name else "low" if "gpt-oss" in name else ""
             if effort and name not in self.basic:
                 body["reasoning_effort"] = effort
             try:
-                response = self._post(name, body)
+                response = self.client.post("chat/completions", json=body)
                 if response.status_code == 400 and body.pop("reasoning_effort", None):
                     self.basic.add(name)
-                    response = self._post(name, body)
+                    response = self.client.post("chat/completions", json=body)
                 if response.status_code in (401, 402, 403):  # a wrong key or no credit: do not lose time on it each turn
                     self.resting[name] = time.monotonic() + 600
                 if response.status_code == 429:
@@ -246,20 +240,12 @@ class Models:
                 if not isinstance(answer, dict) or not valid(answer):
                     raise ValueError("reply in the wrong shape")
                 self.last = name
-                self.left = "" if name.startswith(tuple(self.SERVICES)) else response.headers.get("x-ratelimit-remaining-requests", "")
+                self.left = response.headers.get("x-ratelimit-remaining-requests", "")
                 return answer
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
                 status = getattr(getattr(error, "response", None), "status_code", "")
                 problems.append(f"{name}: {type(error).__name__} {status}".strip())
         raise ModelError("; ".join(problems) or "every model is out of quota for now")
-
-    def _post(self, name: str, body: dict) -> httpx.Response:
-        for prefix, address in self.SERVICES.items():
-            if name.startswith(prefix):
-                key = settings.cerebras_api_key if prefix == "cerebras/" else settings.gemini_api_key
-                return self.client.post(f"{address}chat/completions", json={**body, "model": name.removeprefix(prefix)},
-                                        headers={"Authorization": f"Bearer {key}"})
-        return self.client.post("chat/completions", json=body)
 
 
 class Agent:

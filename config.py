@@ -21,32 +21,29 @@ class Settings(BaseSettings):
     # Who may be called
     live_calls_enabled: bool = False
     live_calls_approved_by: str = ""
+    call_all_leads: bool = False  # true: every CRM lead may be called. false: only the numbers in the next line
     live_allowed_numbers: str = ""  # up to 5, comma separated
     call_window_start: int = 10
     call_window_end: int = 19
     max_call_seconds: int = 480
     public_base_url: str = ""  # leave empty to open a temporary address for each call
 
-    # The CRM's "Call with AI" button (crm/service.py)
+    # The API for the CRM (crm/service.py)
     agent_key: str = ""
+    agent_host: str = "127.0.0.1"  # only programs on the same computer; "0.0.0.0" if the CRM runs in a container
     agent_port: int = 8000
 
     # Reasoning. The first model answers; the others take over when it is busy or out of quota.
     llm_api_key: str = ""
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_model: str = "qwen/qwen3.8-27b,openai/gpt-oss-120b,openai/gpt-oss-20b"
-    # Optional other services. With a key, their model joins the list: Cerebras first, Gemini before the weakest one.
-    cerebras_api_key: str = ""
-    cerebras_model: str = "qwen-3.8-27b"
-    gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.8-flash"
 
     # Company CRM
     crm_api_key: str = ""
     crm_base_url: str = "https://crm.altuscorp.in/api/marketplace"
     crm_service: str = ""
     crm_resolutions: str = ""  # comma separated, spelled exactly as in the CRM
-    crm_is_test: bool = False  # true only for the dummy CRM; allows --stand-in
+    crm_is_test: bool = False  # true only for test leads; allows --crm --chat
 
     @property
     def resolutions(self) -> list[str]:

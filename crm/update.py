@@ -35,6 +35,10 @@ def note_text(result: dict) -> str:
     return f"{text[:MAX_NOTE - len(mark) - 1]} {mark}"
 
 
+class Refused(CRMError):
+    """The CRM did not take one of the values. The note is there, so the lead counts as called."""
+
+
 def save_call(crm: CRM, result: dict, models: Models | None = None) -> list[str]:
     """Returns what was changed. Safe to repeat: the note is not added twice."""
     lead_id = result["lead_id"]
@@ -68,8 +72,28 @@ def save_call(crm: CRM, result: dict, models: Models | None = None) -> list[str]
         crm.ask("POST", f"{path(lead_id)}/notes", json={"note": note_text(result)})
         done.append("note")
     if refused:
-        raise CRMError(f"refused: {'; '.join(refused)}. Saved: {', '.join(done) or 'nothing new'}")
+        raise Refused(f"refused: {'; '.join(refused)}. Saved: {', '.join(done) or 'nothing new'}")
     return done
+
+
+def send(file: Path, crm: CRM, models: Models | None = None) -> tuple[dict, list[str]]:
+    """Sends a saved result. "in_crm" in the file says whether the CRM has it."""
+    result, done, refused = json.loads(file.read_text(encoding="utf-8")), [], None
+    try:
+        done = save_call(crm, result, models)
+    except Refused as error:
+        refused = error
+    result["in_crm"] = True
+    file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    if refused:
+        raise refused
+    return result, done
+
+
+def unsent(folder: Path) -> list[Path]:
+    """Results that the CRM did not get, for example because it was down. Files without the mark are older."""
+    return [file for file in sorted(folder.glob("*.json"))
+            if json.loads(file.read_text(encoding="utf-8")).get("in_crm") is False]
 
 
 def main() -> int:
@@ -77,12 +101,13 @@ def main() -> int:
     if len(sys.argv) != 2:
         print(__doc__)
         return 1
-    result = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    if not result.get("lead_id"):
+    file = Path(sys.argv[1])
+    if not json.loads(file.read_text(encoding="utf-8")).get("lead_id"):
         print("This call was not made to a CRM lead, so there is nothing to update.")
         return 1
     try:
-        print("Saved in the CRM:", ", ".join(save_call(CRM(), result)) or "nothing new")
+        result, done = send(file, CRM())
+        print("Saved in the CRM:", ", ".join(done) or "nothing new")
         if not result["resolution"]:
             print("Resolution not set:", result["resolution_reason"])
     except CRMError as error:

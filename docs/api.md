@@ -1,0 +1,165 @@
+# Connecting the CRM: the API
+
+For the developer who connects the agent to the CRM. The agent is a separate program. The CRM tells it to start, and the
+agent does the rest: it reads the leads from the CRM, calls them one after another, and saves each result to the lead.
+
+- [Start the program](#start-the-program)
+- [Requests](#requests)
+- [What the state looks like](#what-the-state-looks-like)
+- [Example](#example)
+- [What the CRM must offer](#what-the-crm-must-offer)
+- [Which leads are called](#which-leads-are-called)
+- [The address for Plivo](#the-address-for-plivo)
+- [Keep it running on a Linux server](#keep-it-running-on-a-linux-server)
+
+## Start the program
+
+Set it up as in the [README](../README.md), fill in `AGENT_KEY` in `.env`, then:
+
+```
+python -m crm.service
+```
+
+It listens at `http://127.0.0.1:8000`, so only programs on the same machine can reach it. If the CRM runs in a container,
+set `AGENT_HOST=0.0.0.0` and keep port 8000 closed to the internet.
+
+## Requests
+
+Every request needs the header `Authorization: Bearer <AGENT_KEY>`. Send them from the CRM's server, never from the
+browser, or everyone who opens the page can read the key. The CRM decides who may press the button.
+
+| Request | Body | What it does |
+|---|---|---|
+| `GET /api/leads` | | Who would be called now, and how many are left out for which reason. Calls nobody |
+| `POST /api/run` | `{"agreed": true, "most": 10}` | Calls everyone who is waiting. `most` is optional |
+| `POST /api/stop` | | Ends the run after the call that is running |
+| `POST /api/call` | `{"lead_id": "...", "agreed": true}` | Calls one lead |
+| `POST /api/end` | | Hangs up the call that is running. A run goes on with the next lead |
+| `GET /api/state` | | What is happening now. Ask every 2 seconds while a call runs |
+
+`agreed` states that these people agreed to an AI call that is transcribed. Without it nothing is called.
+
+`run` and `call` answer `{"ok": true}` at once and work in the background. Errors come as `{"detail": "..."}`:
+
+| Code | Meaning |
+|---|---|
+| 400 | `agreed` is missing |
+| 401 | Wrong or missing key |
+| 409 | A call is already running, or there is nothing to stop or to end |
+| 422 | The body is not right, for example no `lead_id` |
+| 502 | The CRM did not answer |
+
+## What the state looks like
+
+```json
+{
+  "stage": "talking",
+  "lead_id": "1cc89a84-...", "name": "Asha Sharma",
+  "step": "Ringing...",
+  "problem": "",
+  "talk": [{"speaker": "agent", "text": "Hello Asha, ..."}, {"speaker": "caller", "text": "yes tell me"}],
+  "result": null,
+  "run": {
+    "total": 12, "called": 3, "most": null, "stopping": false, "ended": "",
+    "left_out": {"do not call": 4, "follow-up is later": 2},
+    "calls": [{"lead_id": "...", "name": "...", "problem": "", "result": {"outcome": "...", "resolution": "..."}}]
+  }
+}
+```
+
+- `stage` is `idle`, `preparing`, `ringing`, `talking`, `saving`, `finished` or `failed`. The reason is in `problem`.
+- `result` belongs to the last call: `outcome`, `interest`, `summary`, `resolution`, `follow_up_at`, `email`,
+  `email_confirmed`, `seconds`, and `saved`, which says what was written to the CRM.
+- `run` is `null` for a single call. `ended` says how the run ended, for example `Done: 12 of 12 called.`
+
+The state is kept in memory. After a restart it is `idle`; the results are in the CRM and in the folder `calls/`.
+
+## Example
+
+```
+curl -X POST http://127.0.0.1:8000/api/run -H "Authorization: Bearer $AGENT_KEY" -H "Content-Type: application/json" -d '{"agreed": true}'
+curl http://127.0.0.1:8000/api/state -H "Authorization: Bearer $AGENT_KEY"
+```
+
+From a server route in the CRM:
+
+```js
+const answer = await fetch("http://127.0.0.1:8000/api/run", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${process.env.AGENT_KEY}`, "Content-Type": "application/json" },
+  body: JSON.stringify({ agreed: true }),
+});
+```
+
+A run ends when nobody is waiting any more. To pick up follow-ups later in the day, start a run again, for example every hour.
+
+## What the CRM must offer
+
+The agent uses the Marketplace Leads API. To move from the test CRM to the real one, change these lines in `.env`:
+
+| Setting | Meaning |
+|---|---|
+| `CRM_BASE_URL` | The address of the API, ending in `/api/marketplace` |
+| `CRM_API_KEY` | A key that can read and write leads |
+| `CRM_SERVICE` | The lead lists to call from, comma separated. Empty: every list the key can read |
+| `CRM_RESOLUTIONS` | Every activity resolution the agent may set, spelled exactly as in the CRM |
+| `CALL_ALL_LEADS` | `true`: every lead may be called. `false`: only the numbers in `LIVE_ALLOWED_NUMBERS` |
+
+These requests are used: `GET leads`, `GET leads/{id}`, `GET leads/{id}/notes`, `PATCH leads/{id}` with `resolution_name`,
+`follow_up_at` or `email`, and `POST leads/{id}/notes`. Test the connection with `python -m crm.fetch`, which changes nothing.
+
+## Which leads are called
+
+Fresh leads first, the newest at the top. Then leads whose follow-up is due. Everyone else is left out:
+
+- marked DND or "do not call", on any lead with the same phone number
+- a follow-up that is later, or a meeting with a colleague (resolution "Scheduled")
+- handled already
+- no Indian mobile number, or the same phone number as another lead
+
+A run also stops by itself when calling hours end, or when two calls in a row cannot start. If the CRM does not take a
+result, the result is kept and sent at the start of the next run, and that person is not called again meanwhile.
+
+## The address for Plivo
+
+During a call, Plivo must reach the agent over https. This is a second port, **8011**, and the only one that may be public.
+Its addresses are secret and change with every call. Give it a fixed https address in one of these ways, and set that
+address as `PUBLIC_BASE_URL` in `.env`:
+
+- **A path on the CRM's own domain.** With nginx, and `PUBLIC_BASE_URL=https://crm.example.com/agent`:
+
+  ```nginx
+  location /agent/ {
+      proxy_pass http://127.0.0.1:8011/;
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+      proxy_read_timeout 600s;
+  }
+  ```
+
+- **A Cloudflare tunnel** from an address such as `https://agent.example.com` to `http://127.0.0.1:8011`.
+- **ngrok**, for testing on a laptop. See the [README](../README.md#the-public-address).
+
+## Keep it running on a Linux server
+
+`/etc/systemd/system/voice-agent.service`, with your own path and user:
+
+```ini
+[Unit]
+Description=Altus voice agent
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/voice-agent
+ExecStart=/opt/voice-agent/venv/bin/python -m crm.service
+User=voice-agent
+Restart=always
+TimeoutStopSec=600
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Then `systemctl enable --now voice-agent`. When it is stopped, it first lets the running call end and saves its result.
+That is what `TimeoutStopSec` is for.

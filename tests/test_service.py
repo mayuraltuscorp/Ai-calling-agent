@@ -1,9 +1,7 @@
 """The service behind the CRM's "Call with AI" button: who gets in, what can ring, and what the CRM is told. Nothing real is called."""
-import json
 import threading
 import time
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -65,7 +63,8 @@ def wait_for(button, *stages):
 
 @pytest.mark.parametrize("given", ["", KEY, f"Bearer {KEY}x", "Bearer ", "Bearer k", f"Basic {KEY}", "Bearer é"])
 def test_nothing_is_shown_or_done_without_the_key(button, crm, given):
-    for method, path in (("GET", "/api/state"), ("POST", "/api/call"), ("POST", "/api/end")):
+    for method, path in (("GET", "/api/state"), ("GET", "/api/leads"), ("POST", "/api/run"), ("POST", "/api/stop"), ("POST", "/api/call"),
+                         ("POST", "/api/end")):
         answer = button.request(method, path, json={"lead_id": "new", "agreed": True}, headers={"Authorization": given.encode()})
         assert answer.status_code == 401 and KEY not in answer.text
     assert not button.rung and not crm.seen
@@ -195,3 +194,69 @@ def test_a_call_in_another_window_does_not_crash_the_service(button):
         assert "another call" in wait_for(button, "failed")["problem"] and not button.rung
     button.post("/api/call", json={"lead_id": "new", "agreed": True})
     assert wait_for(button, "finished", "failed")["stage"] == "finished"
+
+
+# ---- a run through every lead ----
+
+@pytest.fixture
+def three(monkeypatch, crm):
+    monkeypatch.setattr(settings, "call_all_leads", True)
+    monkeypatch.setattr(settings, "live_allowed_numbers", "")
+    crm.leads = [lead("a", 3, phone="9000000003"), lead("b", 2, phone="9000000002"), lead("c", 1),
+                 lead("stop", 4, phone="9000000004", resolution="DND")]
+
+
+def test_the_crm_can_have_everyone_called(button, crm, three):
+    waiting = button.get("/api/leads").json()
+    assert [x["lead_id"] for x in waiting["waiting"]] == ["a", "b", "c"] and waiting["left_out"] == {"do not call": 1}
+    assert "phone" not in waiting["waiting"][0] and not button.rung
+    assert button.post("/api/run", json={}).status_code == 400
+    assert button.post("/api/run", json={"agreed": True, "most": 0}).status_code == 422
+    assert button.post("/api/run", json={"agreed": True}).status_code == 200
+    state = wait_for(button, "finished", "failed")
+    run = state["run"]
+    assert state["stage"] == "finished" and [phone[-1] for phone in button.rung] == ["3", "2", "1"]
+    assert (run["total"], run["called"], run["ended"], run["left_out"]) == (3, 3, "Done: 3 of 3 called.", {"do not call": 1})
+    assert [x["lead_id"] for x in run["calls"]] == ["a", "b", "c"] and run["calls"][0]["result"]["outcome"] == "Asked us not to call"
+    assert len(crm.notes) == 3
+
+
+def test_a_run_can_be_stopped_and_nothing_else_starts_meanwhile(button, crm, three):
+    assert button.post("/api/stop").status_code == 409
+    button.hold.clear()
+    button.post("/api/run", json={"agreed": True})
+    assert wait_for(button, "talking")["lead_id"] == "a"
+    for path, body in (("/api/run", {"agreed": True}), ("/api/call", {"lead_id": "b", "agreed": True})):
+        assert button.post(path, json=body).status_code == 409
+    assert button.post("/api/stop").status_code == 200 and button.get("/api/state").json()["run"]["stopping"]
+    button.hold.set()
+    state = wait_for(button, "finished")
+    assert len(button.rung) == 1 and "as asked" in state["run"]["ended"] and not state["run"]["stopping"]
+    button.post("/api/run", json={"agreed": True, "most": 1})  # the next run goes on with the others
+    assert wait_for(button, "finished")["run"]["calls"][0]["lead_id"] == "b" and len(button.rung) == 2
+
+
+def test_stopping_the_program_ends_the_run_after_the_call(button, crm, three):
+    button.hold.clear()
+    button.post("/api/run", json={"agreed": True})
+    wait_for(button, "talking")
+    threading.Timer(0.3, button.hold.set).start()
+    button.__exit__(None, None, None)
+    assert len(button.rung) == 1 and len(crm.notes) == 1
+    button.__enter__()
+
+
+def test_a_run_that_cannot_start_says_why(button, crm, three):
+    crm.error = 401
+    assert button.get("/api/leads").status_code == 502
+    button.post("/api/run", json={"agreed": True})
+    state = wait_for(button, "failed")
+    assert "Invalid or paused" in state["run"]["ended"] and not button.rung
+
+
+def test_a_single_call_after_a_run_shows_no_run(button, crm, three):
+    button.post("/api/run", json={"agreed": True, "most": 1})
+    wait_for(button, "finished")
+    button.post("/api/call", json={"lead_id": "b", "agreed": True})
+    state = wait_for(button, "finished")
+    assert state["run"] is None and state["lead_id"] == "b"

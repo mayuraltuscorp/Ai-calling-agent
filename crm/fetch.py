@@ -3,22 +3,27 @@
     python -m crm.fetch      check the API key and list the newest leads and the resolutions in use
 
 Order: fresh leads first, newest at the top. Then leads whose follow-up is due, the longest waiting first.
-Everyone else has been handled or has a follow-up later, and is not called.
+Everyone else is not called: marked DND, handled already, a follow-up later, or a meeting with a colleague.
 """
 import re
 import sys
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 import httpx
 
 from config import normalise_phone, settings
-from crm.resolution import STOP_NAME
+from crm.resolution import MEETING_NAME, STOP_NAME
 
 PAGE = 100  # the API's maximum
 DO_NOT_CALL = "DO NOT CALL"
 CALL_MARK = "[ref call-"  # in every note this agent writes
 MAX_TRIES = 3  # calls without an answer, then the lead is left to a person
+CALL_NOW = ("fresh", "due")
+LEFT_OUT = {"blocked": "do not call", "later": "follow-up is later", "handled": "handled already",
+            "meeting": "has a meeting with a colleague"}
 _PARTS = re.compile(r"\b(Business|Problem|Budget|Decision maker|Timeline|Other|Call back on|Colleague to answer|Email|To do|Resolution)\b:? ")
 _NOTHING = re.compile(r"^\s*(unclear|unknown|none|not )|shastra|\bBSSO?\b|\bPSO?\b|orientation", re.I)  # or our own program
 
@@ -87,10 +92,12 @@ class CRM:
         return {**lead, "tries": tries, "last_call": None}
 
     def standing(self, lead: dict) -> str:
-        """"fresh", "due", "later", "handled" or "blocked". Needs a lead from lead(), which has the resolution."""
+        """One of CALL_NOW or LEFT_OUT. Needs a lead from lead(), which has the resolution."""
         activities = self.activities(lead["id"])
         if STOP_NAME.search(lead["resolution"] or "") or any((item.get("note") or "").startswith(DO_NOT_CALL) for item in activities):
             return "blocked"
+        if MEETING_NAME.search(lead["resolution"] or ""):
+            return "meeting"  # its follow-up is the time of the meeting, not of another call
         our_calls = [moment(item.get("created_at")) for item in activities if CALL_MARK in (item.get("note") or "")]
         if lead["next_follow_up_at"]:
             follow_up = moment(lead["next_follow_up_at"])
@@ -99,29 +106,49 @@ class CRM:
             return "handled" if our_calls and max(our_calls) >= follow_up else "due"
         return "handled" if lead["resolution"] or our_calls else "fresh"
 
-    def next_lead(self, phones: list[str] | None) -> dict:
-        """Who to call now. phones limits the choice to these numbers; None allows every lead."""
-        due = []
-        for listed in self.newest_first():
-            phone = normalise_phone(listed["phone"])
-            if not phone or (phones is not None and phone not in phones):
-                continue
-            lead = self.lead(listed["id"])
-            standing = self.standing(lead)
-            if standing == "fresh":
-                return {**lead, "standing": standing}
-            if standing == "due":
-                due.append(lead)
-        if not due:
+    def waiting(self, phones: list[str] | None, blocked: set[str] = frozenset()) -> tuple[list[dict], dict[str, int]]:
+        """Everyone to call now, in order, and how many are left out for which reason.
+        phones limits the choice to these numbers; None allows every lead."""
+        listed, left_out = [], Counter()
+        for lead in self.newest_first():
+            phone = normalise_phone(lead["phone"])
+            if phone and (phones is None or phone in phones):
+                listed.append(lead)
+            else:
+                left_out["not in LIVE_ALLOWED_NUMBERS" if phone else "no Indian mobile number"] += 1
+        with ThreadPoolExecutor(4) as pool:
+            leads = list(pool.map(lambda lead: self.current(lead["id"]), listed))
+        # One person can be on several leads: a "do not call" on one counts for all, and nobody is called twice.
+        stop = set(blocked) | {normalise_phone(lead["phone"]) for lead in leads if lead["standing"] == "blocked"}
+        fresh, due, taken = [], [], set()
+        for lead in leads:
+            phone, standing = normalise_phone(lead["phone"]), lead["standing"]
+            if phone in stop:
+                left_out[LEFT_OUT["blocked"]] += 1
+            elif standing not in CALL_NOW:
+                left_out[LEFT_OUT[standing]] += 1
+            elif phone in taken:
+                left_out["same phone as another lead"] += 1
+            else:
+                taken.add(phone)
+                (fresh if standing == "fresh" else due).append(lead)
+        return fresh + sorted(due, key=lambda lead: moment(lead["next_follow_up_at"])), dict(left_out)
+
+    def next_lead(self, phones: list[str] | None, blocked: set[str] = frozenset()) -> dict:
+        everyone, _ = self.waiting(phones, blocked)
+        if not everyone:
             raise CRMError("no lead that may be called is fresh or due for a follow-up")
-        return {**min(due, key=lambda lead: moment(lead["next_follow_up_at"])), "standing": "due"}
+        return everyone[0]
+
+    def current(self, lead_id: str) -> dict:
+        lead = self.lead(lead_id)
+        return {**lead, "standing": self.standing(lead)}
 
     def chosen_lead(self, lead_id: str, practice: bool = False) -> dict:
-        lead = self.lead(lead_id)
-        standing = self.standing(lead)
-        if standing == "blocked" and not practice:  # in practice the lead's own phone never rings
+        lead = self.current(lead_id)
+        if lead["standing"] == "blocked" and not practice:  # in practice no phone rings
             raise CRMError("this lead asked not to be called again")
-        return {**lead, "standing": standing}
+        return lead
 
     def newest_first(self) -> list[dict]:
         return sorted(self.leads(), key=lambda lead: moment(lead["created_at"]), reverse=True)

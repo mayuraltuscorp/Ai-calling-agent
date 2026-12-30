@@ -31,6 +31,7 @@ class FakeCRM:
         self.leads, self.custom, self.error = list(leads), custom or {}, error
         self.refuse_resolution = refuse_resolution
         self.notes, self.changes, self.seen = [], [], []
+        self.noted = []  # (path, note)
 
     def __call__(self, request):
         self.seen.append(request)
@@ -45,6 +46,7 @@ class FakeCRM:
                 {"note": n, "created_at": "2026-12-28T10:00:00Z"} for n in self.notes_of(path)] + [{"note": None}]})
         if path.endswith("/notes"):
             self.notes.append(json.loads(request.content)["note"])
+            self.noted.append((path, self.notes[-1]))
             return httpx.Response(201, json={"ok": True})
         if request.method == "PATCH":
             if self.refuse_resolution and "resolution_name" in json.loads(request.content):
@@ -55,7 +57,7 @@ class FakeCRM:
             **next((x for x in self.leads if path == f"leads/{x['id']}"), LEAD), "stage": "Post BSSO", "custom_data": self.custom}})
 
     def notes_of(self, path):
-        return self.notes + next((x.get("notes", []) for x in self.leads if path == f"leads/{x['id']}/notes"), [])
+        return [note for noted, note in self.noted if noted == path] + next((x.get("notes", []) for x in self.leads if path == f"leads/{x['id']}/notes"), [])
 
 
 def connect(server) -> CRM:
@@ -74,12 +76,12 @@ def lead(name, day, **changes):
     return {**LEAD, "id": name, "created_at": f"2026-12-{day:02d}T10:00:00.000Z", **changes}
 
 
-DUE = lead("due", 5, resolution="Call Back", next_follow_up_at="2026-12-20T09:00:00.000Z")
-NOT_NOW = [lead("handled", 27, resolution="Not Interested"),
-           lead("later", 26, resolution="Call Back", next_follow_up_at="2099-01-01T09:00:00.000Z"),
-           lead("already called", 25, notes=["AI voice agent call. [ref call-1]"]),
-           lead("stopped", 24, notes=["DO NOT CALL THIS PERSON AGAIN. x [ref call-2]"]),
-           lead("due but called since", 23, next_follow_up_at="2026-12-20T09:00:00Z", notes=["x [ref call-3]"])]
+DUE = lead("due", 5, phone="9000000005", resolution="Call Back", next_follow_up_at="2026-12-20T09:00:00.000Z")
+NOT_NOW = [lead("handled", 27, phone="9000000027", resolution="Not Interested"),
+           lead("later", 26, phone="9000000026", resolution="Call Back", next_follow_up_at="2099-01-01T09:00:00.000Z"),
+           lead("already called", 25, phone="9000000025", notes=["AI voice agent call. [ref call-1]"]),
+           lead("stopped", 24, phone="9000000024", notes=["DO NOT CALL THIS PERSON AGAIN. x [ref call-2]"]),
+           lead("due but called since", 23, phone="9000000023", next_follow_up_at="2026-12-20T09:00:00Z", notes=["x [ref call-3]"])]
 
 
 def test_fresh_leads_come_first_and_the_newest_of_them():
@@ -89,7 +91,7 @@ def test_fresh_leads_come_first_and_the_newest_of_them():
 
 
 def test_then_the_follow_up_that_waits_longest():
-    earlier = {**DUE, "id": "earlier", "next_follow_up_at": "2026-12-10T09:00:00.000Z"}
+    earlier = {**DUE, "id": "earlier", "phone": "9000000006", "next_follow_up_at": "2026-12-10T09:00:00.000Z"}
     assert connect(FakeCRM([DUE, *NOT_NOW, earlier])).next_lead(None)["id"] == "earlier"
 
 
@@ -215,13 +217,12 @@ def test_clear_outcomes_need_no_model(monkeypatch, outcome, name):
 
 
 def test_the_crm_flow_by_typing(monkeypatch, tmp_path, capsys):
-    """Fetch, talk and update without a phone, with Gemini only."""
+    """Fetch, talk and update without a phone."""
     import main
     from conftest import plan
-    server, asked = FakeCRM([lead("fresh one", 27)]), []
+    server = FakeCRM([lead("fresh one", 27)])
 
     def model(request):
-        asked.append(request.url.host)
         answer = {"resolution": "Call Back", "reason": "Busy."} if b"CRM activity resolution" in request.content else plan(action="goodbye")
         return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
     typed = iter(["I am busy, bye", "yes"])
@@ -230,13 +231,12 @@ def test_the_crm_flow_by_typing(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(main, "CALLS", tmp_path)
     monkeypatch.setattr("brain.agent.Models", lambda: Models(httpx.MockTransport(model)))
     monkeypatch.setattr(settings, "crm_is_test", True)
-    monkeypatch.setattr(settings, "gemini_api_key", "G")
     monkeypatch.setattr("sys.stdout.reconfigure", lambda **k: None, raising=False)
-    monkeypatch.setattr("sys.argv", ["main.py", "--crm", "--chat", "--gemini"])
+    monkeypatch.setattr("sys.argv", ["main.py", "--crm", "--chat"])
     assert main.main() == 0
     assert server.changes[0]["resolution_name"] == "Call Back" and "follow_up_at" in server.changes[0]  # they were busy
     assert len(server.notes) == 1 and "Try again on" in server.notes[0]
-    assert set(asked) == {"generativelanguage.googleapis.com"} and "CRM updated" in capsys.readouterr().out
+    assert "CRM updated" in capsys.readouterr().out
 
 
 def test_a_broken_off_call_never_makes_a_junk_lead(monkeypatch):
@@ -288,3 +288,37 @@ def test_a_second_try_is_not_an_agreed_meeting(monkeypatch):
     monkeypatch.setattr(settings, "crm_resolutions", "Scheduled, Call Back, Ringing, DND, Junk Lead")
     missed = {**RESULT, "outcome": "no_answer", "transcript": [], "retry": "Try again on 30 Dec at 11:00."}
     assert resolution.choose(missed, models("Scheduled"))[0] == "Ringing"
+
+
+def test_everyone_who_waits_and_why_the_others_do_not():
+    leads = [DUE, *NOT_NOW, lead("fresh", 1), lead("no mobile", 2, phone="022 1234"),
+             lead("meeting", 3, phone="9000000003", resolution="Scheduled", next_follow_up_at="2026-12-20T09:00:00Z")]
+    everyone, left_out = connect(FakeCRM(leads)).waiting(None)
+    assert [x["id"] for x in everyone] == ["fresh", "due"]
+    assert left_out == {"no Indian mobile number": 1, "handled already": 3, "follow-up is later": 1, "do not call": 1,
+                        "has a meeting with a colleague": 1}
+    assert len(everyone) + sum(left_out.values()) == len(leads)
+
+
+def test_do_not_call_on_one_lead_counts_for_every_lead_of_that_person():
+    dnd = lead("dnd", 1, resolution="DND")
+    assert connect(FakeCRM([lead("fresh", 9, phone="+91 90000 00001"), dnd])).waiting(None) == ([], {"do not call": 2})
+    assert connect(FakeCRM([lead("fresh", 9)])).waiting(None, {"+919000000001"}) == ([], {"do not call": 1})
+
+
+def test_a_person_with_two_leads_is_called_once():
+    everyone, left_out = connect(FakeCRM([lead("older", 1), lead("newer", 9, phone="09000000001")])).waiting(None)
+    assert [x["id"] for x in everyone] == ["newer"] and left_out == {"same phone as another lead": 1}
+
+
+def test_a_result_is_marked_once_the_crm_has_it(tmp_path):
+    from crm.update import Refused, send, unsent
+    file = tmp_path / "a.json"
+    (tmp_path / "old.json").write_text(json.dumps(RESULT))  # from before this mark existed
+    file.write_text(json.dumps({**RESULT, "in_crm": False}))
+    with pytest.raises(CRMError):
+        send(file, connect(FakeCRM(error=500)), models())
+    assert unsent(tmp_path) == [file]
+    with pytest.raises(Refused):  # one value is refused for good, but the note is there
+        send(file, connect(FakeCRM(refuse_resolution=True)), models())
+    assert unsent(tmp_path) == [] and json.loads(file.read_text(encoding="utf-8"))["in_crm"] is True

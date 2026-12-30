@@ -31,6 +31,7 @@ MEANINGS = {
 USUAL = {"meeting": ("scheduled", "interested"), "callback": ("call back",), "no_answer": ("ringing", "not answered"),
          "opt_out": ("dnd", "do not call"), "wrong_number": ("junk lead",), "not_interested": ("not interested",)}
 STOP_NAME = re.compile(r"do ?n.?t (call|contact|disturb)|do not (call|contact|disturb)|\bdn[cd]\b", re.I)
+MEETING_NAME = re.compile(r"\b(scheduled|meeting)\b", re.I)
 
 PROMPT = """A sales call by an AI assistant has ended. Choose the CRM activity resolution that a careful sales manager
 would set. Reply with only this JSON: {{"reason": "one short sentence in English", "resolution": "..."}}

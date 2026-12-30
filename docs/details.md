@@ -1,27 +1,14 @@
 # How the agent behaves, in detail
 
 The [README](../README.md) explains how to set it up and use it. This page is for anyone who changes its behaviour.
+Which leads are called is in [api.md](api.md#which-leads-are-called).
 
-- [Which lead is called](#which-lead-is-called)
 - [What it knows about the person](#what-it-knows-about-the-person)
 - [The order of a call](#the-order-of-a-call)
 - [Agreeing a time and an email address](#agreeing-a-time-and-an-email-address)
 - [Real situations](#real-situations)
 - [What is written to the CRM](#what-is-written-to-the-crm)
 - [The AI models](#the-ai-models)
-
-## Which lead is called
-
-Leads come from the lists in `CRM_SERVICE`, for example `qualified_leads,leads`. The order is:
-
-1. **Fresh leads**, the newest first: no resolution, no follow-up, and not called by the agent before.
-2. **Leads whose follow-up is due**, the longest waiting first.
-
-Only leads whose number is in `LIVE_ALLOWED_NUMBERS` can be called. A lead whose resolution is DND is never called.
-Nothing rings by itself: `python main.py --crm` takes the next lead when you run it.
-
-To practise with a dummy CRM, set `CRM_IS_TEST=true` and use `--stand-in`. Set it back to `false` before you use the
-real CRM.
 
 ## What it knows about the person
 
@@ -87,11 +74,6 @@ Some resolutions have side effects in the CRM: "Abandoned" releases the lead to 
 ## The AI models
 
 The models in `LLM_MODEL` are tried in order, and the agent moves to the next one when a model is busy or used up.
-`CEREBRAS_API_KEY` and `GEMINI_API_KEY` in `.env` add those services to the list.
+Any other service with an OpenAI-style API works too: set `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL`.
 
 If the internet connection drops during a call, the program waits up to 10 minutes before it saves the result.
-
-## The first version
-
-The first version of the caller, a single file, is still in the history: `git show 1961ebb:caller.py`. To run it, first
-`pip install requests plivo python-dotenv google-genai`.
