@@ -3,6 +3,7 @@ import asyncio
 import base64
 import json
 import logging
+import math
 import re
 from array import array
 from collections import deque
@@ -47,6 +48,11 @@ def pcm_to_ulaw(data: bytes) -> bytes:
     return bytes(_TO_ULAW[s] for s in array("H", data))
 
 
+def loudness(frame: bytes) -> float:
+    samples = array("h", frame)
+    return math.sqrt(sum(s * s for s in samples) / len(samples)) if samples else 0.0
+
+
 # Company names in the spelling that Meera's voice pronounces correctly, from a colleague's tests. Nisha needs none.
 MEERA = "6uWzc4xFj31t4jNJUaED"
 SAY_AS = [(re.compile(rf"\b{word}\b", re.I), hindi) for word, hindi in (
@@ -54,9 +60,14 @@ SAY_AS = [(re.compile(rf"\b{word}\b", re.I), hindi) for word, hindi in (
 
 
 class Ears:
-    """Live transcription of one call. Reconnects if the service drops mid-call."""
+    """Live transcription of one call. Reconnects if the service drops mid-call.
+
+    The service also hears people who talk quietly in the same room. It tells when each word was said, so words that
+    were far quieter than the caller are left out. The sound itself is never changed: that would harm the caller's words."""
 
     UNSURE = 0.5  # below this the words are passed on marked as unclear
+    ROOM = 0.3  # a word below this part of the caller's loudness is somebody else
+    FRAME = RATE // 50  # 20 ms
     MAX_FAILURES = 4
 
     def __init__(self, on_text, on_fail, url: str | None = None):
@@ -67,7 +78,11 @@ class Ears:
         self._socket = None
         self._waiting: deque[bytes] = deque(maxlen=150)  # audio that arrives while connecting
         self._parts: list[str] = []
+        self._so_far = ""  # the same, with the words that were left out
         self._unclear = False
+        self._levels: list[float] = []  # loudness of everything sent, for each 20 ms
+        self._rest = b""
+        self.caller, self.left_out = 1600.0, 0  # how loud the caller's words are; words of others left out so far
         self.waiting = False  # words were heard, but the service has not ended the sentence yet
         self._answered = asyncio.Event()
         self._task = asyncio.create_task(self._run())
@@ -79,8 +94,9 @@ class Ears:
             try:
                 async with websockets.connect(self.url, additional_headers={"Authorization": f"Basic {login}"},
                                               open_timeout=8, close_timeout=1) as socket:
+                    self._levels, self._rest = [], b""  # the service counts the time from here
                     while self._waiting:
-                        await socket.send(self._waiting.popleft())
+                        await self._send(socket, self._waiting.popleft())
                     self._socket = socket
                     async for message in socket:
                         if '"Results"' in str(message):  # an error message does not mean that it works again
@@ -105,22 +121,57 @@ class Ears:
             if data.get("type") != "Results" or not (data.get("is_final") or data.get("speech_final")):
                 return
             best = (data.get("channel", {}).get("alternatives") or [{}])[0]
-            text = (best.get("transcript") or "").strip().lstrip(".,\u0964 ")  # it may open with the last full stop
-            unsure = best.get("confidence") is not None and float(best["confidence"]) < self.UNSURE
+            said = (best.get("transcript") or "").strip()
+            text, sure = self._of_the_caller(best)
+            text = text.strip().lstrip(".,\u0964 ")  # it may open with the last full stop
+            unsure = sure is not None and float(sure) < self.UNSURE
         except (ValueError, TypeError, AttributeError):
             return
         if text:
             self._unclear = self._unclear or unsure
-            before = " ".join(self._parts)
-            if before and text.startswith(before):  # this message repeats the earlier parts
-                self._parts = []
+            if self._so_far and said.startswith(self._so_far):  # this message repeats the earlier parts
+                self._parts, self._so_far = [], ""
             self._parts.append(text)
+        self._so_far = f"{self._so_far} {said}".strip()
         if data.get("speech_final"):
-            whole, self._parts = " ".join(self._parts), []
+            whole, self._parts, self._so_far = " ".join(self._parts), [], ""
             if whole:
                 self.on_text(f"[unclear] {whole}" if self._unclear else whole)
                 self._unclear = False
                 self._answered.set()
+
+    def _of_the_caller(self, best: dict) -> tuple[str, float | None]:
+        """The text without the words of other people, and how sure the service is of it."""
+        text, sure, words = best.get("transcript") or "", best.get("confidence"), best.get("words") or []
+        if not text.strip(" .,?\u0964") or not all("start" in w and "end" in w for w in words) or not words:
+            return text, sure
+        levels = [max(self._levels[int(w["start"] * 50):int(w["end"] * 50) + 1], default=self.caller) for w in words]
+        typical = sorted(levels)[-(len(levels) // 4) - 1]
+        if typical > self.caller:
+            self.caller += (typical - self.caller) * 0.7
+        loud = [level >= self.caller * self.ROOM for level in levels]
+        if any(loud) and typical < self.caller:
+            self.caller += (typical - self.caller) * 0.1
+
+        def beside(i: int, j: int) -> bool:  # a soft "a" or "is" inside the caller's sentence
+            return 0 <= j < len(words) and loud[j] and words[max(i, j)]["start"] - words[min(i, j)]["end"] < 0.25
+        kept = [w for i, w in enumerate(words) if loud[i] or beside(i, i - 1) or beside(i, i + 1)]
+        if len(kept) == len(words):
+            return text, sure
+        self.left_out += len(words) - len(kept)
+        known = [float(w["confidence"]) for w in kept if w.get("confidence") is not None]
+        return " ".join(w.get("punctuated_word") or w.get("word") or "" for w in kept), sum(known) / len(known) if known else sure
+
+    def forget_the_caller(self) -> None:
+        """Nobody was heard for a while: perhaps a quieter person has the phone, so every voice counts again."""
+        self.caller = 0.0
+
+    async def _send(self, socket, data: bytes) -> None:
+        self._rest += data
+        while len(self._rest) >= self.FRAME:
+            frame, self._rest = self._rest[:self.FRAME], self._rest[self.FRAME:]
+            self._levels.append(loudness(ulaw_to_pcm(frame)))
+        await socket.send(data)
 
     async def feed(self, pcm: bytes) -> None:
         data = pcm_to_ulaw(pcm)
@@ -128,7 +179,7 @@ class Ears:
             self._waiting.append(data)
             return
         try:
-            await self._socket.send(data)
+            await self._send(self._socket, data)
         except websockets.WebSocketException:
             self._waiting.append(data)
 

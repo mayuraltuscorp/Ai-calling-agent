@@ -39,6 +39,9 @@ _ABOUT_OTHERS = re.compile(
     r"(?:customers?|clients?|leads?|vendors?|suppliers?|staff|employees)\b"
     r"|(?<!your )\b(?:staff|team|customers?|clients?|vendors?|suppliers?|employees|managers?|son|partner|they|he|she) "
     r"(?:\w+ )?(?:never|don'?t|do not) (?:call|phone|contact|message)\b", re.I)
+# "I don't want calls or messages through my mail" is about the email address.
+_ABOUT_MAIL = re.compile(r"\b(?:do not|don'?t|no) (?:\w+ ){0,3}(?:calls?|messages?)(?: (?:or|and) \w+)? (?:through|on|by|via|in|to) "
+                         r"(?:my |the |your )?e?[ -]?mails?\b", re.I)
 # "Don't call now, call tomorrow" is a callback.
 _NOW = re.compile(r"\b(now|today|abhi|aaj)\b", re.I)
 _LATER = re.compile(r"call (me )?(back|later|tomorrow|next|after|on)|(later|tomorrow|next week) call"
@@ -73,7 +76,7 @@ _TIME = re.compile(
 
 
 def only_yes(text: str) -> bool:
-    words = re.sub(r"[^\w\s\u0900-\u0963]", " ", text.lower()).split()
+    words = re.sub(r"[^\w\s\u0900-\u0963]", " ", text.lower().replace("[unclear]", " ")).split()
     return bool(words) and set(words) <= SHORT_YES
 
 
@@ -132,7 +135,7 @@ def stop_request(raw: str) -> str | None:
     text = normalise(raw)
     if _WRONG.search(text):
         return "wrong_number"
-    if not _STOP.search(_ABOUT_OTHERS.sub(" ", text)):
+    if not _STOP.search(_ABOUT_OTHERS.sub(" ", _ABOUT_MAIL.sub(" ", text))):
         return None
     if _NOW.search(text) and _LATER.search(_STOP.sub(" ", text)) and not _FOREVER.search(text):
         return None
@@ -360,6 +363,16 @@ def only_domain(text: str) -> str | None:
     words = _address_words(text)
     whole = spoken_email("xx " + " ".join(words)) if words[:1] == ["at"] else None
     return whole.split("@")[1] if whole else None
+
+
+def names_whatsapp(text: str) -> bool:
+    return bool(re.search(r"what'?s ?app|व्हाट्स|वॉट्स|वाट्स|वट्स|व्हॉट्स", unicodedata.normalize("NFC", text), re.I))
+
+
+def not_by_email(text: str) -> bool:
+    """They want the details on WhatsApp, or no email at all."""
+    return names_whatsapp(text) or bool(_ABOUT_MAIL.search(text) or re.search(
+        r"\b(?:do not|don'?t) (?:\w+ ){0,4}e?[ -]?mails?\b|\bno e?[ -]?mails?\b|(?:mail|मेल)(?: \S+){0,2} (?:mat|nahi|मत|नहीं)", text, re.I))
 
 
 def looks_like_address(text: str) -> bool:

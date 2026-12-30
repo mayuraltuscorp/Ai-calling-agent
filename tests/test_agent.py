@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from brain import rules
-from brain.agent import FACTS, IST, Models
+from brain.agent import FACTS, IST, LINES, Models
 from conftest import plan
 
 STOP = ["Don't call me again", "you people never call me again", "tell your staff do not call me", "please stop calling", "remove my number", "take me off your list", "no more calls",
@@ -627,3 +627,29 @@ def test_it_does_not_claim_to_have_booked_or_sent_anything(make_agent):
 
 def test_the_word_for_most_does_not_end_the_call():
     assert rules.is_finished("बस") and rules.is_finished("जी बस, धन्यवाद") and not rules.is_finished("सबसे बड़े")
+
+
+@pytest.mark.parametrize("text", ["I would prefer if you will share me the details on WhatsApp [unclear] हाँ", "व्हाट्सएप पर भेज दीजिए", "I don't have an email",
+                                  "I I I don't want any calls or messages through my mail [unclear] नहीं"])
+def test_who_wants_no_email_keeps_the_meeting(make_agent, text):
+    agent = agreed(make_agent)
+    agent.email, agent.asking, agent.hindi = "", "email", False
+    assert agent.reply(text).startswith("No problem. Mitul or Rohan will call you on this number")
+    assert agent.outcome == "meeting" and agent.when and not agent.asking and not agent.ended and not agent.fake.seen
+    assert "do not want the details by email" in agent.unanswered[0] and ("WhatsApp" in agent.unanswered[0]) == ("hats" in text or "व्हा" in text)
+
+
+@pytest.mark.parametrize("text", ["don't call me or mail me", "I don't want any calls", "no more calls and no more mails", "do not call me, mail me instead"])
+def test_no_calls_still_means_no_calls(text):
+    assert rules.stop_request(text) == "opt_out"
+
+
+def test_a_corrected_address_is_not_a_refusal():
+    assert not rules.not_by_email("no, my mail is d e v") and not rules.not_by_email("dev at the rate gmail dot com")
+
+
+def test_a_wrong_number_that_only_the_model_heard_is_asked_again(make_agent):
+    agent = make_agent(plan(action="wrong_number"), plan(action="wrong_number"))
+    assert agent.reply("तो वो correction का दोबारा देगा") in LINES["repeat"] and not agent.ended  # a colleague in the room
+    agent.reply("there is nobody of that name here")
+    assert agent.ended and agent.outcome == "wrong_number"

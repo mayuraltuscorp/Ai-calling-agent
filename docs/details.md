@@ -40,6 +40,9 @@ If they say no, the agent tries once before the overview (`pitch`) and once afte
 |---|---|
 | "Call me later" | Agrees a time to call back |
 | "Don't call me", or a wrong number | Ends the call at once and never calls that number again |
+| Other people talk in the room | Leaves out words that are far quieter than the caller. It cannot tell them apart before the caller has spoken, or if they sit right next to the phone |
+| A noise cuts the agent off | Goes on after two seconds, from the sentence it was at |
+| They want the details on WhatsApp, or no email | Keeps the meeting, and leaves a note for the team |
 | Nobody says anything | Asks once whether they are still there, then ends the call |
 | No answer, or busy without naming a time | Sets a follow-up: three hours later, or the next morning |
 

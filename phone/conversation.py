@@ -6,15 +6,13 @@ The caller can interrupt the agent, except during the opening, which says that t
 import asyncio
 import base64
 import logging
-import math
 import re
 import time
-from array import array
 from collections import deque
 
 from brain import rules
 from brain.agent import Agent, ModelError
-from phone.speech import RATE, SpeechError, pcm_to_ulaw, ulaw_to_pcm
+from phone.speech import RATE, SpeechError, loudness, pcm_to_ulaw, ulaw_to_pcm
 
 log = logging.getLogger(__name__)
 
@@ -26,13 +24,8 @@ LEAD_SECONDS = 0.4  # how far ahead of real time sound is sent
 
 # A sentence that ends in one of these is not over yet.
 UNFINISHED = re.compile(
-    r"(?:^|\s)(and|but|because|so|or|if|(?<!do )(?<!is )(?<!of )(?<!like )that|the|a|my|our|to|for|with|like|um+|uh+|actually|basically|aur|lekin|kyunki"
+    r"(?:^|\s)(and|but|because|so|or|if|(?<!do )(?<!is )(?<!of )(?<!like )that|the|a|my|our|to|for|with|like|would|um+|uh+|actually|basically|aur|lekin|kyunki"
     r"|matlab|toh|ki|biggest|main|और|लेकिन|क्योंकि|मतलब|तो|कि|मगर|या|अगर)[\s,.…]*$", re.I)
-
-
-def loudness(frame: bytes) -> float:
-    samples = array("h", frame)
-    return math.sqrt(sum(s * s for s in samples) / len(samples)) if samples else 0.0
 
 
 def sentences(text: str) -> list[str]:
@@ -52,12 +45,14 @@ class Piece:
     """One sentence being voiced. All sentences are made at the same time, and played as soon as sound arrives."""
 
     def __init__(self, speech, text: str):
+        self.text, self.seconds = text, 0.0  # how much of it was made so far
         self.sound: asyncio.Queue = asyncio.Queue()  # parts, then None
         self.task = asyncio.create_task(self._make(speech, text))
 
     async def _make(self, speech, text: str) -> None:
         try:
             async for part in speech.stream(text):
+                self.seconds += len(part) / BYTES_PER_SECOND
                 self.sound.put_nowait(part)
         finally:
             self.sound.put_nowait(None)
@@ -91,6 +86,7 @@ class Listener:
         self._before: deque[bytes] = deque(maxlen=10)  # 200 ms, so first sounds are kept
         self._noise = 100.0
         self._voice = 0.0  # how loud the caller speaks; someone else in the room is much quieter
+        self._loudest = 0.0  # the same, remembered longer
         self.last_loud = 0.0
         self._reset()
 
@@ -121,8 +117,10 @@ class Listener:
     def _frame(self, frame: bytes) -> bytes | None:
         level = loudness(frame)
         sound = level > max(self.MIN_LEVEL, self._noise * 3)  # perhaps the caller, softly: always passed on
-        loud = sound and level > self._voice * 0.15  # surely the caller: decides when they stop or interrupt
+        loud = sound and level > self._voice * 0.15  # surely the caller: decides when they stop
+        clear = sound and level > self._loudest * 0.3  # as loud as the caller usually is: only this interrupts the agent
         self._voice = max(self._voice * 0.998, min(level, 6000.0))  # forgotten by half in 7 seconds
+        self._loudest = max(self._loudest * 0.9995, min(level, 6000.0))  # in 28 seconds
         if loud:
             self.last_loud = time.monotonic()
         if not self.talking:
@@ -132,13 +130,13 @@ class Listener:
                 self._noise = self._noise * 0.95 + level * 0.05
             if self._run_ms >= self.START_MS:
                 self._audio, self._sound_ms = list(self._before), self._run_ms
-                self.speech_ms = self._run_ms if loud else 0
+                self.speech_ms = self._run_ms if clear else 0
                 self._before.clear()
             return None
         self._audio.append(frame)
         self._sound_ms += FRAME_MS if sound else 0
+        self.speech_ms += FRAME_MS if clear else 0
         if loud:
-            self.speech_ms += FRAME_MS
             self._quiet_ms = 0
         else:
             self._quiet_ms += FRAME_MS
@@ -158,6 +156,7 @@ class Conversation:
     QUIET_SECONDS = 0.5
     PAUSE_SECONDS = 1.8  # how long to wait when a sentence sounds unfinished
     HESITATION_SECONDS = 3.0  # after "so..." they are given time to go on
+    RESUME_SECONDS = 2.0  # after noise cut the agent off
     MAX_RETHINKS = 2
 
     def __init__(self, socket, stream_id: str, agent: Agent, speech, max_seconds: float):
@@ -169,6 +168,8 @@ class Conversation:
         self.timings: list[dict] = []
         self._speaking, self._live, self._can_interrupt = False, True, False
         self._marks, self._quiet_from, self._voice_seconds = 0, 0.0, 0.0
+        self._stopped_talking = False
+        self._cut = ""  # what the agent could not say, because it was cut off
 
     async def run(self) -> None:
         self.ears = self.speech.listen(
@@ -213,9 +214,11 @@ class Conversation:
             self._live, parts = False, finished or [b"\0" * len(sound)]
         elif self._live:
             parts = [sound]
-            if finished and getattr(self.ears, "waiting", False):
-                # The caller stopped, but noise in the room keeps the service waiting: half a second of real silence
-                # ends the sentence. It is added, so nothing the caller says is lost.
+            # The caller stopped, but noise in the room keeps the service waiting: half a second of real silence
+            # ends the sentence. It is added, so nothing the caller says is lost. Their words may arrive a little later.
+            self._stopped_talking = bool(finished) or self._stopped_talking and not self.listener.speech_ms
+            if self._stopped_talking and getattr(self.ears, "waiting", False):
+                self._stopped_talking = False
                 parts.append(b"\0" * RATE)
         else:  # the agent just stopped: catch up with a sentence begun over it
             self._live, parts = True, finished or [self.listener.pending or sound]
@@ -237,27 +240,35 @@ class Conversation:
         silent, begun = 0, ""
         while not agent.ended and time.monotonic() < self.deadline:
             try:
-                text = await asyncio.wait_for(self.heard.get(), self.HESITATION_SECONDS if begun else self.SILENCE_SECONDS)
+                text = await asyncio.wait_for(self.heard.get(), self.HESITATION_SECONDS if begun else
+                                              self.RESUME_SECONDS if self._cut else self.SILENCE_SECONDS)
             except asyncio.TimeoutError:
                 if self.listener.talking and time.monotonic() - self.listener.last_loud < 2:  # not only noise in the room
                     continue
                 if begun:
                     begun = await self._answer(begun) or ""
                     continue
+                if self._cut:  # nobody said anything: it was only noise
+                    agent.goes_on()
+                    await self._say(self._cut)
+                    continue
                 silent += 1
                 if silent > 1:
                     break
+                self.ears.forget_the_caller()
                 await self._say(agent.line("still_there"))
                 continue
             if text is None:
                 break
             if isinstance(text, SpeechError):
                 raise text
-            silent = 0
             text = await self._whole_turn(text)
             early = self.listener.last_loud < self._quiet_from - 1  # said while the agent was still talking
             if early and (rules.only_yes(text) or self.agent.is_leftover(text)):
                 continue  # "haan, haan" is not an answer then
+            if self._cut and "[unclear]" in text and rules.only_yes(text):
+                continue  # nor is a noise that sounded like it
+            silent = 0
             if rules.only_hesitation(text):
                 if not early:
                     begun = f"{begun} {text}".strip()
@@ -288,7 +299,8 @@ class Conversation:
         thought = time.monotonic()
         await self._say(self.agent.speak(text, plan))
         self.timings.append({"hear": round(heard - quiet_since, 2), "think": round(thought - heard, 2),
-                             "voice": round(self._voice_seconds, 2), "model": self.agent.models.last})
+                             "voice": round(self._voice_seconds, 2), "model": self.agent.models.last,
+                             "caller_level": round(getattr(self.ears, "caller", 0)), "room_words": getattr(self.ears, "left_out", 0)})
 
     async def _whole_turn(self, text: str) -> str:
         """The service splits at every short pause. Wait until the caller has really finished."""
@@ -323,7 +335,7 @@ class Conversation:
     async def _say(self, text: str, interruptible: bool = True) -> None:
         if self.hung_up.is_set():
             return
-        asked = time.monotonic()
+        asked, self._cut, sent = time.monotonic(), "", 0.0
         pieces = [Piece(self.speech, piece) for piece in sentences(text)]
         sound = chunks(pieces)
         try:
@@ -338,17 +350,18 @@ class Conversation:
             while chunk:
                 ends = max(ends, time.monotonic())
                 await asyncio.sleep(max(0.0, ends - time.monotonic() - LEAD_SECONDS))
-                if self.hung_up.is_set() or await self._stopped():
+                if self.hung_up.is_set() or await self._stopped(pieces, sent - (ends - time.monotonic())):
                     return
                 await self._send("playAudio", media={
                     "contentType": "audio/x-mulaw", "sampleRate": RATE,
                     "payload": base64.b64encode(pcm_to_ulaw(chunk)).decode()})
                 ends += len(chunk) / BYTES_PER_SECOND
+                sent += len(chunk) / BYTES_PER_SECOND
                 chunk = await anext(sound, None)
             self._marks += 1
             await self._send("checkpoint", streamId=self.stream_id, name=f"said-{self._marks}")
             while not (self.played.is_set() or self.hung_up.is_set()) and time.monotonic() < ends + 1.5:
-                if await self._stopped():
+                if await self._stopped(pieces, sent - (ends - time.monotonic())):
                     return
                 await asyncio.sleep(0.02)
         finally:
@@ -359,9 +372,13 @@ class Conversation:
                 piece.task.cancel()
             await asyncio.gather(*(piece.task for piece in pieces), return_exceptions=True)
 
-    async def _stopped(self) -> bool:
+    async def _stopped(self, pieces: list[Piece], played: float) -> bool:
+        """Did the caller interrupt? Then the rest is kept, from the sentence that was being said."""
         if not self.interrupted.is_set():
             return False
+        while pieces and played >= pieces[0].seconds:
+            played, pieces = played - pieces[0].seconds, pieces[1:]
+        self._cut = " ".join(piece.text for piece in pieces)
         await self._send("clearAudio", streamId=self.stream_id)
         self.agent.interrupted()
         return True

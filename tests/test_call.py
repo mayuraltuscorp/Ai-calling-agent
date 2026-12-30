@@ -115,6 +115,94 @@ def test_recognised_words():
     assert asyncio.run(go()) == ["I run a bakery", "[unclear] something"]
 
 
+def heard(*messages, forget=False):
+    """Each message is a list of (word, loudness, certainty), or None for a pause: what is passed on as the caller's words?"""
+    async def go():
+        found, at = [], 0.0
+        ears = Ears(found.append, lambda: None, url="ws://127.0.0.1:1")
+        for message in messages:
+            words = []
+            for said in message:
+                if said:
+                    words.append({"word": said[0], "start": at, "end": at + 0.38, "confidence": said[2]})
+                ears._levels += [said[1]] * 20 + [0.0] * 5 if said else [0.0] * 25
+                at = len(ears._levels) / 50
+            if forget:
+                ears.forget_the_caller()
+            ears._handle(json.dumps({"type": "Results", "is_final": True, "speech_final": True, "channel": {"alternatives": [
+                {"transcript": " ".join(w["word"] for w in words), "confidence": 0.9, "words": words}]}}))
+        await ears.close()
+        return found, ears.left_out
+    return asyncio.run(go())
+
+
+def test_other_people_in_the_room_are_left_out():
+    caller = [("my", 4000, .9), ("company", 5000, .9), ("owns", 700, .9), ("a", 600, .9), ("logistics", 5000, .9), ("firm", 3000, .9)]
+    room = [("meeting", 600, .9), ("में", 400, .9), ("madam", 500, .9)]
+    assert heard(caller, room, [("हाँ", 500, .3)]) == (["my company owns a logistics firm"], 4)  # soft words inside a sentence stay
+    assert heard(caller, room + [None] + caller)[0][1] == "my company owns a logistics firm"
+    assert heard(caller, [("हाँ", 600, .2), None] + caller)[0][1] == "my company owns a logistics firm"  # and it is no longer unclear
+
+
+def test_a_soft_caller_is_heard():
+    soft = [("yes", 700, .7), ("tell", 900, .9), ("me", 600, .9)]
+    assert heard(soft, soft)[0] == ["yes tell me"] * 2
+    loud = [("hello", 6000, .9), ("hello", 6000, .9)]
+    assert heard(loud, soft)[0] == ["hello hello"]
+    assert heard(loud, soft, forget=True)[0] == ["hello hello", "yes tell me"]  # after "are you still there?"
+
+
+def test_only_a_voice_like_the_callers_interrupts():
+    def tone(level, frames):
+        return array("h", [level, -level] * (FRAME_BYTES // 4) * frames).tobytes()
+    listener = Listener()
+    listener.feed(tone(4000, 50) + tone(0, 250))
+    listener.feed(tone(1000, 60))  # a colleague, 5 seconds later
+    assert listener.talking and listener.speech_ms == 0
+    listener.feed(tone(2500, 40))
+    assert listener.speech_ms >= Conversation.INTERRUPT_MS
+
+
+@pytest.mark.parametrize("noise", [None, "[unclear] हाँ"])
+def test_after_a_noise_the_agent_goes_on_where_it_was(make_agent, monkeypatch, noise):
+    monkeypatch.setattr(Conversation, "RESUME_SECONDS", 0.3)
+
+    async def go():
+        agent, speech = make_agent(), FakeSpeech()
+        socket = FakeSocket(speech, [])
+        conversation = Conversation(socket, "st", agent, speech, 30)
+        conversation.ears = speech.listen(conversation.heard.put_nowait, None)
+        agent.opening, line = "", agent._agent_says("This is the first sentence of it. This is the second sentence of it. And is this the question?")
+
+        async def long(text):
+            speech.said.append(text)
+            yield LOUD * 50  # one second
+        speech.stream = long
+        first = asyncio.create_task(conversation._say(line))
+        await asyncio.sleep(1.2)
+        conversation.interrupted.set()
+        await first
+        assert agent.transcript[-1]["text"].endswith("[caller interrupted]") and "clearAudio" in socket.sent
+        conversation.listener.last_loud = time.monotonic()
+        speech.said.clear()
+        if noise:
+            conversation.heard.put_nowait(noise)
+
+        async def nothing(text, interruptible=True):
+            return None if not text else await say(text, interruptible)
+        say, conversation._say = conversation._say, nothing
+        talk = asyncio.create_task(conversation._talk())
+        while len(speech.said) < 2:
+            await asyncio.sleep(0.01)
+        conversation.hung_up.set()
+        conversation.heard.put_nowait(None)
+        await talk
+        return speech.said, agent.transcript
+    said, transcript = asyncio.run(asyncio.wait_for(go(), 10))
+    assert said == ["This is the second sentence of it.", "And is this the question?"]
+    assert transcript[-1]["speaker"] == "agent" and "interrupted" not in transcript[-1]["text"]
+
+
 @pytest.mark.parametrize("text, unfinished", [
     ("I run a bakery and", True), ("क्योंकि", True), ("the staff is good but,", True), ("मेरी दुकान है लेकिन", True),
     ("I run a bakery.", False), ("दुकान है", False)])
@@ -391,9 +479,13 @@ def test_silence_is_added_when_the_service_keeps_waiting():
         await talk._to_ears(noise, [b"sentence"])
         talk.ears.waiting = False
         await talk._to_ears(noise, [b"sentence"])
+        talk.ears.waiting = True  # the words came after the caller had stopped
+        await talk._to_ears(noise, [])
+        await talk._to_ears(noise, [])
         return talk.ears.got, noise
     got, noise = asyncio.run(go())
-    assert [s == noise for s in got] == [True, True, False, True] and not any(got[2])  # the caller's sound always goes through
+    assert [s == noise for s in got] == [True, True, False, True, True, False, True]  # the caller's sound always goes through
+    assert not any(got[2]) and not any(got[5])
 
 
 # ---- the public address ----

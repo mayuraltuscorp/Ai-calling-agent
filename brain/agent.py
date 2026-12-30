@@ -421,6 +421,8 @@ class Agent:
         if action in ("pitch", "objection"):
             self.persuaded.add(action)
             return self.line(action)
+        if action == "wrong_number" and not rules.stop_request(text) and self._last_line() not in LINES["repeat"]:
+            return self.line("repeat")  # it blocks the phone for good, and the model may have judged a colleague's words
         if action in ("opt_out", "wrong_number", "not_interested", "goodbye"):
             self.ended = True
             if action != "goodbye":
@@ -560,6 +562,9 @@ class Agent:
         heard = self._heard(text)
         if heard and heard != self.draft:
             return "email_heard"
+        if rules.not_by_email(text):
+            self.unanswered.append("(they do not want the details by email" + (", but on WhatsApp)" if rules.names_whatsapp(text) else ")"))
+            return "email_skip"
         if self.asking == "email":
             if rules.says_yes(text):
                 return "email_go"
@@ -649,6 +654,10 @@ class Agent:
     def interrupted(self) -> None:
         if self.transcript and self.transcript[-1]["speaker"] == "agent":
             self.transcript[-1]["text"] += " [caller interrupted]"
+
+    def goes_on(self) -> None:
+        """It was not the caller who cut us off, and the rest is said now."""
+        self.transcript[-1]["text"] = self.transcript[-1]["text"].removesuffix(" [caller interrupted]")
 
     def _line(self, name: str) -> str:
         return LINES[name][self.hindi]
