@@ -338,6 +338,8 @@ def test_facts_of_the_other_program_are_not_told(make_agent):
 
 @pytest.mark.parametrize("question, answer, spoken", [
     ("Is the PS orientation free?", "Yes, the PS orientation is free.", False), ("Is the PS orientation free?", "Yes, it is free of cost.", False),
+    ("What does the PS orientation cost?", "A seat in the PS orientation costs 249 rupees.", True), ("PS orientation कितने का है?", "PS orientation की seat 249 रुपये की है।", True),
+    ("What does the BSS orientation cost?", "The BSS orientation costs 249 rupees.", False),
     ("Is the BSS orientation free?", "Yes, the BSS orientation is free to attend.", True), ("tell me about both orientations", "Both orientations are free.", False),
     ("What if PS does not work for me?", "You can repeat the PS program free of cost.", True)])
 def test_only_what_is_free_is_called_free(make_agent, question, answer, spoken):
