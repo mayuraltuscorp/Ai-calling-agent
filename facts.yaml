@@ -1,4 +1,4 @@
-# The only things the agent may say about the company. Checked on the official sites on 2026-12-28.
+# The only things the agent may say about the company. Checked on the official sites on 2026-12-28, ps_orientation on 2026-12-30.
 # Sources: altuscorp.in, mananvasa.com, businessscaleupshastra.com, productivityshastra.com
 # To teach the agent something new, add a line under "facts". To stop it, move the topic to "not_confirmed".
 facts:
@@ -30,7 +30,8 @@ facts:
   ps_difference: PS is an implementation program, not a motivational seminar. Founders build their tools in live workshops and leave with documented systems and a written plan.
   ps_guarantee: PS has a recovery guarantee. Someone who implements the system and has not recovered the investment can repeat the program with guidance at no extra cost until they do.
   ps_apply: Joining PS is through the website or by booking a call. Applications are reviewed, and each cohort has at most 25 founder seats.
-  ps_orientation: The PS orientation is a free 3.5 hour session hosted by CA Manan Vasa, live on Zoom or in person at Goregaon East, Mumbai.
+  # Not called free: the website asks for a payment at registration. If the team confirms a price, write it here and take it out of not_confirmed.
+  ps_orientation: The PS orientation is a 3.5 hour session hosted by CA Manan Vasa, live on Zoom or in person at Goregaon East, Mumbai. It covers the 4 habits that separate winners from the rest, the 3 priorities of every business owner who scales, the real difference between motivation, willpower and discipline, and how to get work done from the staff whatever their talent or experience. Which habits and priorities these are is told in the session.
   ps_fees: The PS fee is 35 thousand rupees plus GST.
   ps_refund: PS has no refunds. One can repeat the program at no additional cost, if one continues without a break and seats are available.
 
@@ -44,6 +45,7 @@ next_sessions:
   bss_next_orientation: 2027-01-08 16:30
 
 not_confirmed:
+  - the price of the PS orientation, and whether it is free
   - how many hours a day or a week PS needs, and instalments for PS
   - dates of the next cohorts, and of the next PS orientation
   - the turnover needed to join BSS, and its number of modules or syllabus (the official sites disagree)

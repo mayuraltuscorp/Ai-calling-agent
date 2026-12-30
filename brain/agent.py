@@ -688,7 +688,7 @@ class Agent:
         heard = self.transcript[-1]["text"]
         asked = rules.is_question(heard) or rules.about_our_price(heard)  # else there is nothing to confirm
         for sentence in re.split(r"(?<=[.?!\u0964])\s+", line):
-            problem = rules.unsupported(sentence, self._facts_about(sentence, facts), caller) or self._other_program(sentence)
+            problem = rules.unsupported(sentence, self._facts_about(sentence, facts), caller) or self._other_program(sentence) or self._not_free(sentence, facts)
             if problem:
                 dropped = dropped or "?" not in sentence and (asked or rules.about_our_price(sentence))
                 log.warning("not spoken (%s): %s", problem, sentence)
@@ -699,6 +699,16 @@ class Agent:
             self.unanswered.append(self.transcript[-1]["text"])
             kept.append(self._line("colleague"))
         return " ".join(kept)
+
+    def _not_free(self, sentence: str, named: list[str]) -> str | None:
+        """An orientation is only called free if its own fact says so. Repeating a program is another matter."""
+        about = f"{self.transcript[-1]['text']} {sentence}"
+        if not re.search(r"\bfree (?!up|time)|\bfree\b[.,]?$|\bno (cost|charge|fee)|फ्री|मुफ्त", sentence, re.I) or re.search(r"repeat|दोबारा", sentence, re.I) \
+                or not re.search(r"orientation|session|seat|attend|ओरि", about, re.I):
+            return None
+        program = rules.program_named(sentence) or self.program
+        programs = [program] if program else [p for p in ("ps_", "bss_") if f"{p}orientation" in named] or ["ps_", "bss_"]
+        return None if all("free" in FACTS[f"{p}orientation"] for p in programs) else "free orientation"
 
     def _other_program(self, sentence: str) -> str | None:
         """They asked about PS and the answer is about BSS, or the other way round."""

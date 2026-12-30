@@ -336,6 +336,16 @@ def test_facts_of_the_other_program_are_not_told(make_agent):
     assert "45 minute talk" in agent.reply("and the next step?")
 
 
+@pytest.mark.parametrize("question, answer, spoken", [
+    ("Is the PS orientation free?", "Yes, the PS orientation is free.", False), ("Is the PS orientation free?", "Yes, it is free of cost.", False),
+    ("Is the BSS orientation free?", "Yes, the BSS orientation is free to attend.", True), ("tell me about both orientations", "Both orientations are free.", False),
+    ("What if PS does not work for me?", "You can repeat the PS program free of cost.", True)])
+def test_only_what_is_free_is_called_free(make_agent, question, answer, spoken):
+    agent = make_agent(plan(say=answer, facts=["ps_orientation", "bss_orientation", "ps_refund"]))
+    agent.overviewed = agent.offered = True
+    assert (answer in agent.reply(question)) is spoken
+
+
 def test_the_repeated_end_of_an_address_does_no_harm(make_agent):
     agent = until_the_email(make_agent)
     agent.reply("rahul at gmail dot com")
