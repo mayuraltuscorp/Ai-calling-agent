@@ -260,6 +260,11 @@ def asks_the_orientation_price(text: str) -> bool:
         and not re.search(r"\b(after|program|i am free|i'm free)\b|के बाद", text, re.I))
 
 
+def asks_our_areas(text: str) -> bool:
+    return bool(re.search(r"\b(domains?|areas?|fields?)\b|क्षेत्र|डोमेन", text, re.I) and re.search(r"\b(you|your)\b|आप", text, re.I)
+                and re.search(r"\b(which|what)\b|कौन|किन|किस|क्या", text, re.I)) and len(text.split()) <= 14
+
+
 def asks_the_orientation_date(text: str) -> bool:
     return bool(re.search(r"orientation|ओरिएंटेशन|ओरियंटेशन", text, re.I) and re.search(r"\b(when|date|dates|kab)\b|कब|तारीख|किस दिन", text, re.I)) \
         and len(text.split()) <= 14
@@ -421,8 +426,11 @@ def script_language(text: str) -> str | None:
     return "hi" if hindi >= 3 and hindi * 2 >= len(words) else None
 
 
+_ENGLISH_TIME = set("around at after before pm am today tomorrow morning afternoon evening one two three four five six seven eight nine ten".split())
+
+
 def has_english(text: str) -> bool:
-    return bool(_ENGLISH & set(text.lower().split()))
+    return bool((_ENGLISH | _ENGLISH_TIME) & set(text.lower().split()))
 
 
 def is_question(text: str) -> bool:

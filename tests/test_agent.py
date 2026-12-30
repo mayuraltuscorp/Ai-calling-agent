@@ -368,6 +368,74 @@ def test_other_questions_are_not_the_price_of_the_orientation(text):
     assert not rules.asks_the_orientation_price(text)
 
 
+def with_a_meeting(make_agent, *plans):
+    agent = make_agent(*plans)
+    agent.overviewed = agent.offered = True
+    agent.when, agent.outcome, agent.email = datetime.now(IST).replace(hour=14, minute=30) + timedelta(days=1), "meeting", "xyz@gmail.com"
+    return agent
+
+
+def test_a_no_to_a_course_does_not_delete_the_agreed_talk(make_agent):
+    no = plan(action="not_interested", interest="cold", language="hi")
+    agent = with_a_meeting(make_agent, no, plan(say="Altus Corp does one to one business transformation work.", facts=["consulting"]))
+    said = agent.reply("देखिए मुझे किसी भी तरह का course या ऐसा कुछ नहीं चाहिए")
+    assert "फिर भी" in said and "2:30" in said and not agent.ended and agent.when
+    agent.reply("मुझे चाहिए कि आपकी team मेरी direct मदद करे मेरी company में")
+    assert not agent.ended and agent.result()["outcome"] == "meeting" and agent.result()["follow_up_at"]
+    for answer, kept in (("yes please", True), ("no", False)):
+        agent = with_a_meeting(make_agent, plan(action="not_interested"))
+        assert "still talk to you" in agent.reply("I do not want any course from your side")
+        agent.reply(answer)
+        assert bool(agent.when) is kept and agent.ended is not kept and agent.outcome == ("meeting" if kept else "not_interested")
+        assert len(agent.fake.seen) == 1
+
+
+def test_please_do_not_call_again_still_ends_the_call_at_once(make_agent):
+    agent = with_a_meeting(make_agent)
+    agent.reply("please do not call me again")
+    assert agent.ended and agent.outcome == "opt_out" and agent.when is None
+
+
+def test_the_talk_is_never_offered_in_person(make_agent):
+    agent = make_agent(plan(say="We can meet offline.", ask="When would you like to come?", action="meeting"))
+    agent.overviewed = agent.offered = True
+    said = agent.reply("I would prefer to attend it offline in person")
+    assert "offline" not in said and "come" not in said and "What day and time" in said
+    agent = make_agent(plan(say="You can attend the PS orientation in person in Goregaon East.", facts=["ps_orientation"]))
+    agent.overviewed = agent.offered = True
+    assert "in person" in agent.reply("can I attend the orientation offline?")
+
+
+def test_the_areas_come_from_the_facts(make_agent):
+    for question, word in (("और और कौन से domains में आप help करते हैं?", "बनाते हैं"), ("which areas do you help in?", "We build systems for strategy")):
+        agent = with_a_meeting(make_agent)
+        assert word in agent.reply(question) and not agent.fake.seen
+    assert not rules.asks_our_areas("we work in the area of logistics")
+
+
+def test_yes_i_am_here_does_not_confirm_an_address(make_agent):
+    agent = until_the_email(make_agent)
+    agent.reply("x y z at gmail dot com")
+    agent.line("still_there")
+    assert "X, Y, Z" in agent.reply("yes") and not agent.email
+    agent.reply("yes")
+    assert agent.email == "xyz@gmail.com"
+
+
+def test_an_english_time_does_not_change_the_language(make_agent):
+    agent = make_agent(plan(language="hi", action="meeting"))
+    agent.overviewed = agent.offered = True
+    agent.reply("around two two three PM")
+    assert not agent.hindi
+
+
+def test_what_is_said_over_the_goodbye_reaches_the_colleague(make_agent):
+    agent = make_agent()
+    agent.late_words("मुझे चाहिए कि आपकी team मेरी direct मदद करे")
+    agent.late_words("okay thank you so much")
+    assert len(agent.unanswered) == 1 and "direct मदद" in agent.result()["summary"]
+
+
 def test_nothing_is_called_booked(make_agent):
     agent = make_agent(plan(action="meeting", say="I’ve booked a Google Meet with Mitul or Rohan for today."))
     agent.overviewed = agent.offered = True

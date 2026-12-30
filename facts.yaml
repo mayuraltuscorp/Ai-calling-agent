@@ -44,6 +44,10 @@ spoken_orientation_fees:
   ps_: ["The Productivity Shastra orientation costs 249 rupees.", "Productivity Shastra orientation की fee 249 रुपये है।"]
   bss_: ["The Business Scale-Up Shastra orientation is free.", "Business Scale-Up Shastra orientation free है।"]
 
+# The answer to "which areas do you help in?", taken from company and bss_orientation above.
+spoken_areas: ["We build systems for strategy, decision making, sales, finance, HR, marketing, operations and production.",
+               "हम strategy, decision making, sales, finance, HR, marketing, operations और production के systems बनाते हैं।"]
+
 # Told until the day has passed, then forgotten. Update from businessscaleupshastra.com/workshop
 next_sessions:
   bss_next_orientation: 2027-01-08 16:30

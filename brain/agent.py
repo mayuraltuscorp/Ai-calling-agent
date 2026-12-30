@@ -115,6 +115,7 @@ LINES = {
     "offer": ("Mitul or Rohan can connect with you and explain this in a better way. Would you be able to give 15 minutes of "
               "your time tomorrow or the day after, whenever you are available?",
               "Mitul या Rohan आपसे connect करके ये सब और अच्छे से समझा सकते हैं। क्या आप कल या परसों, जब भी आप free हों, 15 मिनट का समय दे पाएंगे?"),
+    "keep": ("I understand. Should Mitul or Rohan still talk to you on {when}?", "मैं समझती हूँ। क्या Mitul या Rohan फिर भी आपसे {when} बात करें?"),
     "useful": ("Does that sound useful for your business?", "क्या ये आपके business के लिए काम का लगता है?"),
     "email": ("Mitul or Rohan will talk to you on {when}. Which email address should the details and the Google Meet link go to?",
               "Mitul या Rohan आपसे {when} बात करेंगे। Details और Google Meet का link किस email address पर भेजना है?"),
@@ -265,6 +266,12 @@ class Agent:
             return {"action": stop, "say": ""}
         if rules.asks_the_orientation_price(text):  # one costs money and the other does not, so it is not left to a model
             return {"action": "continue", "say": self._fees(text, "spoken_orientation_fees"), "facts": ["ps_orientation", "bss_orientation"]}
+        if rules.asks_our_areas(text):  # a model named the caller's own trade as ours
+            hindi = (self._language(text) or ("hi" if self.hindi else "en")) == "hi"
+            return {"action": "continue", "say": KNOWLEDGE["spoken_areas"][hindi], "facts": ["company", "bss_orientation"]}
+        if self.when and self._last_line() in [line.format(when=self._spoken(self.when)) for line in LINES["keep"]] and (
+                rules.says_yes(text) or rules.says_no(text)):
+            return {"action": "kept" if rules.says_yes(text) else "not_interested", "say": ""}
         if self.asking:
             step = self._email_step(text)
             if step:
@@ -426,6 +433,9 @@ class Agent:
         if action in ("pitch", "objection"):
             self.persuaded.add(action)
             return self.line(action)
+        if action in ("keep", "kept"):
+            self.persuaded.add("keep")
+            return self._agent_says(self._email_over("keep" if action == "keep" else "noted"))
         if action == "wrong_number" and not rules.stop_request(text) and self._last_line() not in LINES["repeat"]:
             return self.line("repeat")  # it blocks the phone for good, and the model may have judged a colleague's words
         if action in ("opt_out", "wrong_number", "not_interested", "goodbye"):
@@ -526,6 +536,8 @@ class Agent:
 
     def _in_order(self, action: str, text: str) -> str:
         """The model proposes the next step; this keeps the steps in order."""
+        if action == "not_interested" and self.when and "keep" not in self.persuaded:
+            return "keep"  # "I want no course" is not yet a no to the talk they agreed to
         if action == "not_interested" and not self.when:
             # One honest try before the overview and one after it. "Don't call me" never comes here: it ends the call.
             again = "objection" if self.overviewed or self.offered else "pitch"
@@ -550,13 +562,14 @@ class Agent:
         return action
 
     def _step(self) -> str:
+        online = " The talk is online, on Google Meet: never offer to meet in person."
         if self.when:
-            return 'a time is agreed. If they ask something, answer it with action "continue". Only when they ask nothing more: "goodbye".'
+            return 'a time is agreed. If they ask something, answer it with action "continue". Only when they ask nothing more: "goodbye".' + online
         if "objection" in self.persuaded and not self.offered:
             return ("They were asked what holds them back. Answer that one point honestly from FACTS, in at most two sentences, and ask "
                     "whether that changes anything. If they still say no, use not_interested.")
         if self.offered:
-            return "5. The 15 minutes were offered. If they agree, find out the day and the time."
+            return "5. The 15 minutes were offered. If they agree, find out the day and the time." + online
         if self.overviewed:
             chosen = {"ps_": " The caller means PS: answer about PS only.", "bss_": " The caller means BSS: answer about BSS only."}
             return "3 or 4. Both orientations were presented. Do not present them again." + chosen.get(self.program, "")
@@ -569,6 +582,8 @@ class Agent:
         heard = self._heard(text)
         if heard and heard != self.draft:
             return "email_heard"
+        if self.asking == "confirm" and self._last_line() in LINES["still_there"] and rules.only_yes(text):
+            return "email_same"  # that "yes" only says that they are there
         if rules.not_by_email(text):
             self.unanswered.append("(they do not want the details by email" + (", but on WhatsApp)" if rules.names_whatsapp(text) else ")"))
             return "email_skip"
@@ -661,6 +676,8 @@ class Agent:
         stop = rules.stop_request(text)
         if stop:
             self.outcome, self.when = stop, None
+        elif len(text.split()) >= 4 and not (rules.is_thanks(text) or rules.is_finished(text) or rules.looks_like_address(text)):
+            self.unanswered.append(f"(said at the very end) {text}")
 
     def interrupted(self) -> None:
         if self.transcript and self.transcript[-1]["speaker"] == "agent":
@@ -690,7 +707,7 @@ class Agent:
         heard = self.transcript[-1]["text"]
         asked = rules.is_question(heard) or rules.about_our_price(heard)  # else there is nothing to confirm
         for sentence in re.split(r"(?<=[.?!\u0964])\s+", line):
-            problem = rules.unsupported(sentence, self._facts_about(sentence, facts), caller) or self._other_program(sentence) or self._not_free(sentence, facts)
+            problem = rules.unsupported(sentence, self._facts_about(sentence, facts), caller) or self._other_program(sentence) or self._not_free(sentence, facts) or self._in_person(sentence)
             if problem:
                 dropped = dropped or "?" not in sentence and (asked or rules.about_our_price(sentence))
                 log.warning("not spoken (%s): %s", problem, sentence)
@@ -701,6 +718,13 @@ class Agent:
             self.unanswered.append(self.transcript[-1]["text"])
             kept.append(self._line("colleague"))
         return " ".join(kept)
+
+    def _in_person(self, sentence: str) -> str | None:
+        """The talk with Mitul or Rohan is online. Only the PS orientation can be attended in person."""
+        if self.offered and not re.search(r"orientation|session|goregaon|ओरि", f"{self.transcript[-1]['text']} {sentence}", re.I) and re.search(
+                r"\boffline\b|\bin.person\b|face.to.face|ऑफ़?लाइन|आमने.सामने|\blike to (come|visit)\b", sentence, re.I) and not re.search(r"\bnot\b|n't|नहीं", sentence, re.I):
+            return "meeting in person"
+        return None
 
     def _not_free(self, sentence: str, named: list[str]) -> str | None:
         """An orientation is only called free if its own fact says so. Repeating a program is another matter."""
