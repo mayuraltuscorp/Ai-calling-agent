@@ -1,11 +1,13 @@
 # The only things the agent may say about the company. Checked on the official sites on 2026-12-28, ps_orientation on 2026-12-30.
 # Sources: altuscorp.in, mananvasa.com, businessscaleupshastra.com, productivityshastra.com
+# Told by the VP Sales on 2026-12-30: software, and the last sentence of bss_who and ps_who
 # To teach the agent something new, add a line under "facts". To stop it, move the topic to "not_confirmed".
 facts:
   company: Altus Corp is a business transformation firm led by CA Manan Vasa. It builds operational systems inside family businesses and growing companies.
   office: The office is in Goregaon East, Mumbai.
   consulting: There is private one to one business transformation work, customised to the company. A consultant first needs to understand the situation.
   send_details: A colleague can send details. Offer to note the request.
+  software: Companies in BSS also get software support (SaaS) from Altus Corp, according to what they need, such as ERP, WMS, CRM, HRMS and other software.
 
   experience: According to the BSS website, CA Manan Vasa has 21 years of experience and has worked with more than 1500 founders in over 200 industries.
   team: Mitul and Rohan are colleagues who explain everything in detail in a 15 minute Google Meet call.
@@ -20,13 +22,13 @@ facts:
   bss_difference: The main difference of BSS is implementation. A consultant usually hands over a report and leaves; here an Implementer works inside the business and builds the systems with the team.
   bss_past_participant: In the BSS Cohort Conversation the founder is matched with a past participant from a similar industry and turnover range.
   bss_orientation: The BSS orientation is a live session of 3 hours with CA Manan Vasa's team, free to attend, before applying. The founder gets the business diagnosed live and sees what the 6 months in the cohort look like. It covers strategy, decision making, sales, finance, HR, marketing, operations, production and MIS. Seats are limited, and the joining link comes by email after registration.
-  bss_who: BSS and its orientation are for founders who are done being the bottleneck of their business, also those who tried coaching or consultants and still do most of the work themselves.
+  bss_who: BSS and its orientation are for founders who are done being the bottleneck of their business, also those who tried coaching or consultants and still do most of the work themselves. BSS is meant for founders who run larger companies.
   bss_structure: BSS has 24 group cohort sessions and 72 one to one implementation meetings, with weekly peer accountability.
   bss_apply: Joining BSS is by application. The team schedules a 45 minute Cohort Conversation. There is also a free live orientation to attend first.
 
   # Productivity Shastra (PS): for founders who are overloaded, with everything depending on them
   ps_overview: PS is a 6 week program for founders with live workshops, implementation work and guided accountability every second day, in small batches.
-  ps_who: PS is for founders, business owners, managing directors and senior professionals who want to stop being the bottleneck in their business.
+  ps_who: PS is for founders, business owners, managing directors and senior professionals who want to stop being the bottleneck in their business. PS is meant for founders who manage on their own.
   ps_difference: PS is an implementation program, not a motivational seminar. Founders build their tools in live workshops and leave with documented systems and a written plan.
   ps_guarantee: PS has a recovery guarantee. Someone who implements the system and has not recovered the investment can repeat the program with guidance at no extra cost until they do.
   ps_apply: Joining PS is through the website or by booking a call. Applications are reviewed, and each cohort has at most 25 founder seats.
@@ -56,6 +58,7 @@ not_confirmed:
   - how many hours a day or a week PS needs, and instalments for PS
   - dates of the next cohorts, and of the next PS orientation
   - the turnover needed to join BSS, and its number of modules or syllabus (the official sites disagree)
+  - what the software (ERP, WMS, CRM, HRMS) costs, and whether it is part of the BSS fee
   - discounts or special offers
   - results, growth or income to expect
   - names of clients, testimonials and success stories

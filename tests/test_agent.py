@@ -952,3 +952,44 @@ def test_a_second_challenge_does_not_replace_the_first(make_agent):
     assert agent.notes["problem"] == "Not enough leads, short of sales team; Team management is the bigger issue"
     agent.reply("yes, both")
     assert agent.notes["problem"] == "Not enough leads, small sales team, team management"
+
+
+# ---- how the VP Sales approaches a client, told on 2026-12-30 ----
+
+@pytest.mark.parametrize("text", ["I don't want to share that", "why should I tell you about my business?", "I am not comfortable to share this", "मैं ये नहीं बताना चाहता", "मैं आपको क्यों बताऊँ?"])
+def test_who_will_not_talk_about_the_business_hears_the_two_programs(make_agent, text):
+    agent = make_agent()
+    agent.transcript.append({"speaker": "agent", "text": "What does your business do?"})
+    hindi = rules.script_language(text) == "hi"
+    assert agent.reply(text) == f"{'कोई बात नहीं।' if hindi else 'No problem.'} {LINES['overview'][hindi]}" and agent.overviewed and not agent.fake.seen
+
+
+@pytest.mark.parametrize("text", ["my staff does not share information", "I am not able to share work with my team", "I don't know", "I did not tell you the name", "मेरी team मुझे कुछ नहीं बताती"])
+def test_a_challenge_is_no_refusal_to_talk(text):
+    assert not rules.will_not_tell(text)
+
+
+def test_a_company_for_bss_is_asked_once_about_its_software(make_agent):
+    agent = make_agent(plan(say="An Implementer works with your team.", interest="warm"), plan(say="That can be connected.", interest="warm", notes={"software": "Tally"}))
+    agent.overviewed = True
+    assert agent.reply("the scale up one sounds closer").endswith(LINES["software"][0])
+    assert agent.reply("we use Tally for the accounts").endswith(LINES["offer"][0])
+    assert agent.offered and "Software: Tally." in agent.summary()
+
+
+def test_no_software_is_no_refusal(make_agent):
+    agent = make_agent(plan(action="not_interested", interest="warm", say="Then it can be built for you."), plan(action="not_interested"))
+    agent.overviewed, agent.program = True, "bss_"
+    agent.transcript.append({"speaker": "agent", "text": LINES["software"][0]})
+    assert agent.reply("no, nothing").endswith(LINES["offer"][0]) and not agent.ended
+    agent = make_agent(plan(action="not_interested"))
+    agent.overviewed, agent.program = True, "bss_"
+    agent.transcript.append({"speaker": "agent", "text": LINES["software"][0]})
+    assert agent.reply("no, I am not interested") == LINES["objection"][0]
+
+
+def test_a_founder_who_chose_ps_is_not_asked_about_software(make_agent):
+    agent = make_agent(plan(say="You build your own systems.", interest="warm"))
+    agent.overviewed = True
+    assert agent.reply("Productivity Shastra sounds closer").endswith(LINES["useful"][0])
+    assert "software or automation they already use" not in agent.fake.seen[0]["messages"][0]["content"]

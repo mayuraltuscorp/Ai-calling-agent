@@ -280,6 +280,13 @@ def asks_who_calls(text: str) -> bool:
                           r"|\bkis baare me|\bkaun bol", text, re.I))
 
 
+def will_not_tell(text: str) -> bool:
+    """They do not want to talk about their business. "I cannot share work with my team" is a challenge, not a refusal."""
+    return len(text.split()) <= 20 and not re.search(r"\b(did|could)(n't| not)|\b(work|staff|team|employees?|tasks?)\b", text, re.I) and bool(re.search(
+        r"\b(i|we)\b.{0,14}(not|n't).{0,25}\b(tell|share|disclose|discuss|reveal)\b|\bwhy (should|do|would) (i|you) (tell|share|need|want|ask)|none of your business"
+        r"|(नहीं|क्यों) (बताऊ|बताना|बताएँ|बताएं|बताने|share)|share नहीं", text, re.I))
+
+
 def decides_later(text: str) -> bool:
     """"I will check my calendar and tell you tomorrow": asking for the time again would only annoy them."""
     return bool(re.search(r"\b(confirm|let you know|tell you|inform you|get back to you)\b.{0,30}\b(later|tomorrow|timing|the time)\b"

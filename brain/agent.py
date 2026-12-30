@@ -30,7 +30,7 @@ for name, day in KNOWLEDGE["next_sessions"].items():
 
 ACTIONS = {"continue", "overview", "offer", "opt_out", "wrong_number", "not_interested", "callback", "meeting", "goodbye"}
 EMPTY = re.compile(r"\s*(unknown|none|null|n/?a|not (known|mentioned|given|stated|specified)|question a colleague)", re.I)
-NOTES = ("business", "problem", "budget", "decision_maker", "timeline", "other")
+NOTES = ("business", "problem", "software", "budget", "decision_maker", "timeline", "other")
 
 PROMPT = """You are the AI assistant of Altus Corp, on a phone call you made to a business owner in India. Talk like a warm, sharp business
 consultant: natural and spontaneous, never like a form.
@@ -52,7 +52,8 @@ ORDER OF THE CALL (your current step is at the end)
 1. Learn what the company does, then their real challenge and what it costs them.
 2. When you know both, action "overview": the system presents the orientations of Productivity Shastra (PS) and Business Scale-Up
    Shastra (BSS). "say" is then one sentence about their challenge, naming no program.
-3. Answer questions and say which fits: everything depends on the founder: PS; the company needs systems, team, sales or growth: BSS.
+3. Answer questions and say which fits: a founder who manages alone, with everything depending on them: PS; a larger company, or one that
+   needs systems, software, team, sales or growth: BSS.
    Answer a doubt once, honestly. A clear no is "not_interested".
 4. If they show interest, action "offer": the system asks for 15 minutes with Mitul or Rohan. Never mention them yourself.
 5. When they agree, "meeting": find out the day and the time. A day without a time: "when" is null, ask the time.
@@ -69,7 +70,7 @@ Reply with only this JSON:
 "not_interested" (clear refusal, not a doubt) | "opt_out" (no more calls) | "wrong_number" | "goodbye" (is finished),
 "when": "YYYY-MM-DDTHH:MM" if they named a day or time, else null, "unanswered": "" or the question,
 "interest": "hot" | "warm" | "cold",
-"notes": {{only what the caller said, in English, any of: business, problem, budget, decision_maker, timeline, other}}}}
+"notes": {{only what the caller said, in English, any of: business, problem, software (what they use now), budget, decision_maker, timeline, other}}}}
 
 Now: {now} in India. Calls are possible {start}:00 to {end}:00.{dates}
 Lead in the CRM: {lead}
@@ -116,6 +117,8 @@ LINES = {
               "your time tomorrow or the day after, whenever you are available?",
               "Mitul या Rohan आपसे connect करके ये सब और अच्छे से समझा सकते हैं। क्या आप कल या परसों, जब भी आप free हों, 15 मिनट का समय दे पाएंगे?"),
     "keep": ("I understand. Should Mitul or Rohan still talk to you on {when}?", "मैं समझती हूँ। क्या Mitul या Rohan फिर भी आपसे {when} बात करें?"),
+    "software": ("Do you already use any software or automation, such as an ERP or a CRM?",
+                 "क्या आप अभी कोई software या automation use करते हैं, जैसे ERP या CRM?"),
     "useful": ("Does that sound useful for your business?", "क्या ये आपके business के लिए काम का लगता है?"),
     "email": ("Mitul or Rohan will talk to you on {when}. Which email address should the details and the Google Meet link go to?",
               "Mitul या Rohan आपसे {when} बात करेंगे। Details और Google Meet का link किस email address पर भेजना है?"),
@@ -157,6 +160,7 @@ MORE = re.compile(r"जानकारी (?:चाह|चाहि)|जान�
 SEND = re.compile(r"your e.?mail|e.?mail (?:address|id)|(?:e.?mail|ई.?मेल|मेल).{0,20}(?:पता|बता|भेज)|\bI(?:'ll| will| can) (?:e.?mail|send)|\bwill (?:e.?mail|send) you"
                   r"|भेज (?:सक|दू|दूँ)", re.I)  # only the system asks for the address, and only the team sends
 BOOKED = re.compile(r"\bbook|बुक|\bslot|स्लॉट", re.I)  # nothing is booked by this agent
+SOFTWARE = re.compile(r"[^.!\u0964]*(software|automation|\bERP\b|सॉफ्टवेयर|सॉफ़्टवेयर)[^.!\u0964]*\?", re.I)  # we asked what they use
 PROGRAM = re.compile(r"\b(PS|BSS)\b|shastra|शास्त्र|orientation|ओरिएंटेशन", re.I)
 
 
@@ -308,6 +312,8 @@ class Agent:
                 return {"action": step, "say": ""}
             hint += ("\n\nYou just asked for their email address, and the system asks again after your line. If they asked "
                      'something, answer it in "say" and leave "ask" empty. If they do not want to give an address, add "email": "no".')
+        elif not self.overviewed and "?" in self._last_line() and rules.will_not_tell(text):
+            return {"action": "overview", "say": "कोई बात नहीं।" if self._in_hindi(text) else "No problem."}
         elif self._line("pitch") in self._last_line() and (rules.says_yes(text) or rules.says_no(text)):
             return {"action": "overview" if rules.says_yes(text) else "not_interested", "say": ""}
         elif self.offered and not (self.when or self.later) and rules.says_yes(text) and not rules.names_a_time(text) and not rules.is_question(text) and (
@@ -336,7 +342,7 @@ class Agent:
             if self.offered or rules.names_a_time(text) else "",
             lead=json.dumps({k: self.lead[k] for k in ("product", "stage", "resolution") if self.lead.get(k)}) or "nothing",
             notes=json.dumps(self.notes, ensure_ascii=False), facts="\n".join(f"{k}: {FACTS[k]}" for k in self._useful_facts(text)))
-        hint += f"\n\nCURRENT STEP: {self._step()}"
+        hint += f"\n\nCURRENT STEP: {self._step(text)}"
         language = self._language(text)
         if language:
             hint += f"\n\nReply in {'Hindi, in Devanagari letters' if language == 'hi' else 'English'}."
@@ -528,10 +534,11 @@ class Agent:
         if self.overviewed and not (self.offered or self.when):
             self.questions += rules.is_question(text)
             say, ask = (" ".join(s for s in SENTENCES.split(part) if not ("?" in s and MORE.search(s))) for part in (say, ask))
-            if action == "continue" and self.interest != "cold" and self.questions >= 2:
-                action = "offer"  # two questions about the programs show interest
-            elif action == "continue" and "?" not in say + ask and not self._asked_before(self._line("useful")):
-                ask = self._line("useful")
+            if action == "continue" and self.interest != "cold" and (self.questions >= 2 or SOFTWARE.search(self._last_line())):
+                action = "offer"  # two questions about the programs show interest, and so does telling us what they use
+            elif action == "continue" and "?" not in say + ask:
+                name = "software" if self.program == "bss_" and "software" not in self.notes and not self._asked_before(self._line("software")) else "useful"
+                ask = "" if self._asked_before(self._line(name)) else self._line(name)
         if action in ("continue", "overview") and not (self.offered or self.when) and TALK.search(f"{say} {ask}"):
             say, ask = without(TALK, say), without(TALK, ask)
             if self.overviewed and self.interest != "cold":
@@ -597,6 +604,9 @@ class Agent:
 
     def _in_order(self, action: str, text: str) -> str:
         """The model proposes the next step; this keeps the steps in order."""
+        if action == "not_interested" and self.overviewed and SOFTWARE.search(self._last_line()) and rules.says_no(text) and not re.search(
+                r"interest|want|need|चाहिए|ज़रूरत|जरूरत", text, re.I):
+            return "meeting" if self.offered else "offer"  # "no" only means that they use no software
         if action == "not_interested" and self.when and "keep" not in self.persuaded:
             return "keep"  # "I want no course" is not yet a no to the talk they agreed to
         if action == "not_interested" and not self.when:
@@ -617,12 +627,12 @@ class Agent:
             action = "overview"
         known = {"business", "problem"} <= set(self.notes)
         if action == "overview":
-            return action if not self.overviewed and (known and self._answers() >= 2 or rules.is_question(text)) else "continue"
+            return action if not self.overviewed and (rules.will_not_tell(text) or known and self._answers() >= 2 or rules.is_question(text)) else "continue"
         if known and not self.overviewed and self._answers() >= 3 and not rules.is_question(text):
             return "overview"
         return action
 
-    def _step(self) -> str:
+    def _step(self, text: str) -> str:
         online = " The talk is online, on Google Meet: never offer to meet in person."
         if self.when:
             return 'a time is agreed. If they ask something, answer it with action "continue". Only when they ask nothing more: "goodbye".' + online
@@ -635,7 +645,8 @@ class Agent:
             return "5. The 15 minutes were offered. If they agree, find out the day and the time." + online
         if self.overviewed:
             chosen = {"ps_": " The caller means PS: answer about PS only.", "bss_": " The caller means BSS: answer about BSS only."}
-            return "3 or 4. Both orientations were presented. Do not present them again." + chosen.get(self.program, "")
+            software = "" if "ps_" in (rules.program_named(text), self.program) or "software" in self.notes else " If BSS fits them, ask once which software or automation they already use."
+            return "3 or 4. Both orientations were presented. Do not present them again." + chosen.get(self.program, "") + software
         return "1 or 2. The orientations were not presented yet. Do not name them unless they ask."
 
     # ---- the email address: understood here, so it never goes to a model provider ----
