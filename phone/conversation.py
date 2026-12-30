@@ -87,7 +87,9 @@ class Listener:
         self._noise = 100.0
         self._voice = 0.0  # how loud the caller speaks; someone else in the room is much quieter
         self._loudest = 0.0  # the same, remembered longer
-        self.last_loud = 0.0
+        self.usual = 0.0  # how loud the caller's words are, once the speech service has heard some
+        self._strong: deque[bool] = deque(maxlen=75)  # the last 1.5 seconds: was it as loud as the caller?
+        self.last_loud = self.last_strong = 0.0
         self._reset()
 
     def _reset(self) -> None:
@@ -102,6 +104,16 @@ class Listener:
     def pending(self) -> bytes:
         """The sentence so far, while it is not over."""
         return b"".join(self._audio)
+
+    @property
+    def strong(self) -> float:
+        """How much of the last 1.5 seconds was as loud as the caller: over 0.2 while they speak, and under 0.1
+        when only somebody else in the room speaks, up to 40% as loud."""
+        return sum(self._strong) / 75
+
+    @property
+    def only_others(self) -> bool:
+        return self.strong < 0.12 and time.monotonic() - self.last_strong > 0.5
 
     def feed(self, data: bytes) -> list[bytes]:
         """Add sound; returns any utterances that just finished."""
@@ -123,6 +135,9 @@ class Listener:
         self._loudest = max(self._loudest * 0.9995, min(level, 6000.0))  # in 28 seconds
         if loud:
             self.last_loud = time.monotonic()
+        self._strong.append(sound and level > (self.usual * 0.45 or self._loudest * 0.3))
+        if self._strong[-1]:
+            self.last_strong = time.monotonic()
         if not self.talking:
             self._before.append(frame)
             self._run_ms = self._run_ms + FRAME_MS if sound else 0
@@ -168,7 +183,7 @@ class Conversation:
         self.timings: list[dict] = []
         self._speaking, self._live, self._can_interrupt = False, True, False
         self._marks, self._quiet_from, self._voice_seconds = 0, 0.0, 0.0
-        self._stopped_talking = False
+        self._stopped_talking, self._ended = False, True
         self._cut = ""  # what the agent could not say, because it was cut off
 
     async def run(self) -> None:
@@ -195,8 +210,9 @@ class Conversation:
                 event = message.get("event")
                 if event == "media":
                     sound = ulaw_to_pcm(base64.b64decode(message["media"]["payload"]))
+                    self.listener.usual = getattr(self.ears, "usual", 0.0)
                     await self._to_ears(sound, self.listener.feed(sound))
-                    if self._can_interrupt and self.listener.speech_ms >= self.INTERRUPT_MS:
+                    if self._can_interrupt and self.listener.speech_ms >= self.INTERRUPT_MS and self.listener.strong >= 0.2:
                         self.interrupted.set()
                 elif event == "playedStream" and message.get("name") == f"said-{self._marks}":
                     self.played.set()
@@ -217,8 +233,10 @@ class Conversation:
             # The caller stopped, but noise in the room keeps the service waiting: half a second of real silence
             # ends the sentence. It is added, so nothing the caller says is lost. Their words may arrive a little later.
             self._stopped_talking = bool(finished) or self._stopped_talking and not self.listener.speech_ms
-            if self._stopped_talking and getattr(self.ears, "waiting", False):
-                self._stopped_talking = False
+            self._ended = self._ended and self.listener.strong < 0.2
+            others = not self._ended and self.listener.only_others  # the caller stopped, and somebody else goes on
+            if (self._stopped_talking or others) and getattr(self.ears, "waiting", False):
+                self._stopped_talking, self._ended = False, True
                 parts.append(b"\0" * RATE)
         else:  # the agent just stopped: catch up with a sentence begun over it
             self._live, parts = True, finished or [self.listener.pending or sound]
@@ -240,10 +258,11 @@ class Conversation:
         silent, begun = 0, ""
         while not agent.ended and time.monotonic() < self.deadline:
             try:
-                text = await asyncio.wait_for(self.heard.get(), self.HESITATION_SECONDS if begun else
+                since = time.monotonic() - max(self.listener.last_loud, self._quiet_from)  # what they waited already counts
+                text = await asyncio.wait_for(self.heard.get(), max(0.2, self.HESITATION_SECONDS - since) if begun else
                                               self.RESUME_SECONDS if self._cut else self.SILENCE_SECONDS)
             except asyncio.TimeoutError:
-                if self.listener.talking and time.monotonic() - self.listener.last_loud < 2:  # not only noise in the room
+                if self.listener.talking and time.monotonic() - self.listener.last_loud < 2 and not self.listener.only_others:
                     continue
                 if begun:
                     begun = await self._answer(begun) or ""
@@ -266,8 +285,8 @@ class Conversation:
             early = self.listener.last_loud < self._quiet_from - 1  # said while the agent was still talking
             if early and (rules.only_yes(text) or self.agent.is_leftover(text)):
                 continue  # "haan, haan" is not an answer then
-            if self._cut and "[unclear]" in text and rules.only_yes(text):
-                continue  # nor is a noise that sounded like it
+            if self._cut and "[unclear]" in text and self.agent.is_scrap(text):
+                continue  # nor is a noise that sounded like a word or two
             silent = 0
             if rules.only_hesitation(text):
                 if not early:
@@ -290,7 +309,8 @@ class Conversation:
                 self.agent.faults.append(str(error))
                 plan = None
             if attempt == self.MAX_RETHINKS or not (
-                    self.listener.talking and self.listener.last_loud > heard or not self.heard.empty()):
+                    self.listener.talking and self.listener.last_loud > heard and not self.listener.only_others
+                    or not self.heard.empty()):
                 break
             more = await self._whole_turn("")  # they went on talking: think again about all of it
             if not more:
@@ -309,11 +329,12 @@ class Conversation:
             try:
                 more = await asyncio.wait_for(self.heard.get(), 0.05)
             except asyncio.TimeoutError:
-                quiet = time.monotonic() - self.listener.last_loud
+                others = self.listener.only_others  # then only the caller's own silence counts
+                quiet = time.monotonic() - (self.listener.last_strong if others else self.listener.last_loud)
                 unfinished = parts and (UNFINISHED.search(parts[-1]) or self.agent.wants_more(" ".join(parts)))
                 if quiet < (self.PAUSE_SECONDS if unfinished else self.QUIET_SECONDS):
                     continue
-                if parts or (quiet > 1.5 and not self.listener.talking):
+                if parts or (quiet > 1.5 and (others or not self.listener.talking)):
                     break
                 continue
             if not isinstance(more, str):  # the end of the call, or a fault: leave it for the main loop

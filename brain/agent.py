@@ -631,9 +631,13 @@ class Agent:
 
     def is_fragment(self, text: str) -> bool:
         """Up to three words that are no clear answer, such as "सबसे बड़े"."""
-        clear = (rules.stop_request(text) or rules.says_yes(text) or rules.says_no(text) or rules.is_finished(text) or rules.is_question(text)
+        return not (self.asking or rules.says_yes(text)) and self.is_scrap(text)
+
+    def is_scrap(self, text: str) -> bool:
+        """The same, or a "yes": of no use after a noise cut the agent off."""
+        clear = (rules.stop_request(text) or rules.says_no(text) or rules.is_finished(text) or rules.is_question(text)
                  or rules.names_a_time(text, asked_when=True) or rules.program_named(text, by_position=True) or rules.wants_a_person(text))
-        return not (self.asking or clear) and len(text.replace("[unclear]", "").split()) <= 3
+        return not clear and len(text.replace("[unclear]", "").split()) <= 3
 
     def wants_more(self, text: str) -> bool:
         """An address is dictated with pauses, so it gets more patience until it is complete."""

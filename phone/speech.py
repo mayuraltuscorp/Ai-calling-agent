@@ -67,6 +67,7 @@ class Ears:
 
     UNSURE = 0.5  # below this the words are passed on marked as unclear
     ROOM = 0.3  # a word below this part of the caller's loudness is somebody else
+    ROOM_UNSURE = 0.5  # the same for a word that the service is not sure of
     FRAME = RATE // 50  # 20 ms
     MAX_FAILURES = 4
 
@@ -83,6 +84,7 @@ class Ears:
         self._levels: list[float] = []  # loudness of everything sent, for each 20 ms
         self._rest = b""
         self.caller, self.left_out = 1600.0, 0  # how loud the caller's words are; words of others left out so far
+        self.usual = 0.0  # the same, or 0 while it is only a guess
         self.waiting = False  # words were heard, but the service has not ended the sentence yet
         self._answered = asyncio.Event()
         self._task = asyncio.create_task(self._run())
@@ -149,9 +151,11 @@ class Ears:
         typical = sorted(levels)[-(len(levels) // 4) - 1]
         if typical > self.caller:
             self.caller += (typical - self.caller) * 0.7
-        loud = [level >= self.caller * self.ROOM for level in levels]
+        loud = [level >= self.caller * (self.ROOM if float(w.get("confidence") or 1) >= self.UNSURE else self.ROOM_UNSURE)
+                for level, w in zip(levels, words)]
         if any(loud) and typical < self.caller:
             self.caller += (typical - self.caller) * 0.1
+        self.usual = self.caller if any(loud) else self.usual
 
         def beside(i: int, j: int) -> bool:  # a soft "a" or "is" inside the caller's sentence
             return 0 <= j < len(words) and loud[j] and words[max(i, j)]["start"] - words[min(i, j)]["end"] < 0.25
@@ -164,7 +168,7 @@ class Ears:
 
     def forget_the_caller(self) -> None:
         """Nobody was heard for a while: perhaps a quieter person has the phone, so every voice counts again."""
-        self.caller = 0.0
+        self.caller = self.usual = 0.0
 
     async def _send(self, socket, data: bytes) -> None:
         self._rest += data

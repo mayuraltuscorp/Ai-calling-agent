@@ -144,6 +144,42 @@ def test_other_people_in_the_room_are_left_out():
     assert heard(caller, [("हाँ", 600, .2), None] + caller)[0][1] == "my company owns a logistics firm"  # and it is no longer unclear
 
 
+def test_an_uncertain_word_must_be_nearly_as_loud_as_the_caller():
+    caller = [("yes", 4000, .9), ("please", 4000, .9)]
+    assert heard(caller, [("हाँ", 1600, .3)], [("sure", 1600, .8)], [("हाँ", 3000, .4)])[0] == ["yes please", "sure", "हाँ"]
+
+
+def voices(*parts):
+    """Sound as (loudness, seconds)."""
+    return b"".join(array("h", [level, -level] * (FRAME_BYTES // 4) * int(seconds * 50)).tobytes() for level, seconds in parts)
+
+
+def test_the_caller_is_told_from_a_colleague():
+    listener = Listener()
+    listener.usual = 4000
+    listener.feed(voices((3000, 1), (300, 0.3), (3000, 0.7)))
+    assert listener.strong > 0.7 and not listener.only_others
+    listener.last_strong -= 1
+    listener.feed(voices(*[(1200, 0.4), (2000, 0.02)] * 5))  # single sounds may be as loud
+    listener.last_strong -= 1
+    assert listener.talking and listener.strong < 0.12 and listener.only_others
+
+
+@pytest.mark.parametrize("others, least, most", [(True, 0, 0.3), (False, 1.2, 1.7)])
+def test_colleagues_who_go_on_talking_do_not_hold_up_the_answer(others, least, most):
+    async def go():
+        conversation = Conversation(None, "st", SimpleNamespace(wants_more=lambda text: False), None, 30)
+        start = time.monotonic()
+
+        class Noisy:  # there is a voice for one more second
+            talking, only_others, last_strong = True, others, start - 1
+            last_loud = property(lambda self: min(time.monotonic(), start + 1))
+        conversation.listener = Noisy()
+        return await conversation._whole_turn("my company owns a logistics firm"), time.monotonic() - start
+    said, waited = asyncio.run(asyncio.wait_for(go(), 5))
+    assert said == "my company owns a logistics firm" and least <= waited < most
+
+
 def test_a_soft_caller_is_heard():
     soft = [("yes", 700, .7), ("tell", 900, .9), ("me", 600, .9)]
     assert heard(soft, soft)[0] == ["yes tell me"] * 2
@@ -163,7 +199,7 @@ def test_only_a_voice_like_the_callers_interrupts():
     assert listener.speech_ms >= Conversation.INTERRUPT_MS
 
 
-@pytest.mark.parametrize("noise", [None, "[unclear] हाँ"])
+@pytest.mark.parametrize("noise", [None, "[unclear] हाँ", "[unclear] hello sir [unclear] हाँ"])
 def test_after_a_noise_the_agent_goes_on_where_it_was(make_agent, monkeypatch, noise):
     monkeypatch.setattr(Conversation, "RESUME_SECONDS", 0.3)
 
@@ -328,7 +364,7 @@ def test_half_a_sentence_over_the_agent_waits_for_the_rest(make_agent, monkeypat
     said_over_the_agent(agent, monkeypatch, "सबसे बड़े", "challenge team को संभालना है")  # from a real call
     assert agent.transcript[1]["text"] == "सबसे बड़े challenge team को संभालना है"
     agent = make_agent(plan())
-    assert said_over_the_agent(agent, monkeypatch, "[unclear] सब से ज्यादा") > 1  # nothing more came: it is answered after all
+    assert said_over_the_agent(agent, monkeypatch, "[unclear] सब से ज्यादा") > 0.9  # nothing more came: it is answered after all
     assert agent.transcript[1]["text"] == "[unclear] सब से ज्यादा"
 
 
