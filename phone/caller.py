@@ -6,9 +6,11 @@ Plivo needs a public address for that. Without PUBLIC_BASE_URL a temporary Cloud
 """
 import asyncio
 import logging
+import os
 import re
 import secrets
 import shutil
+import socket
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -110,6 +112,7 @@ class PhoneCall:
         self.secret = secrets.token_urlsafe(24)
         self.done, self.streaming = asyncio.Event(), False
         self.answered_at: float | None = None
+        self.line: str | None = None  # Plivo's id of the call, once somebody answered
         self.seconds = 0.0
         self.timings: list[dict] = []
         self.app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -151,7 +154,7 @@ class PhoneCall:
         try:
             await socket.accept()
             start = (await socket.receive_json()).get("start") or {}
-            call_id = start.get("callId")
+            call_id = self.line = start.get("callId")
             media = start.get("mediaFormat") or {}
             if media.get("encoding") != "audio/x-mulaw" or int(media.get("sampleRate", 0)) != 8000:
                 self.agent.faults.append(f"unexpected audio format {media}")
@@ -168,6 +171,11 @@ class PhoneCall:
             self.seconds = time.monotonic() - self.answered_at
             self.done.set()
 
+    async def end(self) -> None:
+        """Hangs up from our side. The conversation then ends as if the caller had hung up."""
+        if self.line and not self.done.is_set():
+            await self.plivo.hang_up(self.line)
+
     async def run(self, phone: str, base_url: str) -> None:
         self.address = f"{base_url.rstrip('/')}/call/{self.secret}"
         await self.plivo.ring(phone, self.address)
@@ -179,6 +187,13 @@ class PhoneCall:
 
 @asynccontextmanager
 async def server(app: FastAPI, port: int = PORT):
+    with socket.socket() as probe:  # uvicorn would end the whole program if the port is taken
+        if os.name == "posix":
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            raise NotCalled(f"could not start on port {port}; is another call running?") from None
     running = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", lifespan="off"))
     running.install_signal_handlers = lambda: None
     task = asyncio.create_task(running.serve())

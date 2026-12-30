@@ -9,7 +9,7 @@ with the team. Then it saves the result back to the CRM.
 
 **On this page:** [How it works](#how-it-works) · [Set up](#set-up) · [Commands](#commands) ·
 [What is in this repo](#what-is-in-this-repo) · [Where to change things](#where-to-change-things) ·
-[If something goes wrong](#if-something-goes-wrong) · [Safety](#safety) · [Working on it together](#working-on-it-together)
+[The web page](#the-web-page) · [If something goes wrong](#if-something-goes-wrong) · [Safety](#safety) · [Working on it together](#working-on-it-together)
 
 ## How it works
 
@@ -67,6 +67,7 @@ Open Command Prompt in this folder and run `venv\Scripts\activate` first, each t
 |---|---|---|
 | `python main.py --chat` | Talk to the agent by typing. The best way to try a change | No |
 | `python main.py --check` | Tests every service | No |
+| `python -m panel.server` | Opens the [web page](#the-web-page) to start calls from | When you press Call |
 | `python main.py` | Calls the number in `LIVE_ALLOWED_NUMBERS` | **Yes** |
 | `python main.py --crm` | Calls the next CRM lead, then updates that lead | **Yes** |
 | `python -m crm.fetch` | Lists the newest leads. Changes nothing | No |
@@ -84,6 +85,17 @@ You can add these to `main.py`:
 | `--gemini` | Uses only Gemini, to save Groq's daily requests |
 
 Every call is saved in `calls/` with its transcript. That folder is private and stays on your computer.
+
+## The web page
+
+A private page for the person who runs the calls. It shows the leads you may call, starts a call, shows the conversation
+while it happens and then the result. **End call** hangs up.
+
+1. In `.env`, fill in `PANEL_EMAIL` and `PANEL_PASSWORD` (at least 12 characters). Only this one person can sign in.
+2. Run `python -m panel.server` and open http://127.0.0.1:8000.
+
+To give the page to somebody else, change the two lines and start it again. A call from the page follows the same rules
+as `python main.py --crm`. For now the page opens only on the computer where it runs.
 
 ## What is in this repo
 
@@ -105,6 +117,10 @@ crm/                THE LEADS
   fetch.py            Reads leads and picks who is next
   resolution.py       Picks the activity resolution after the call
   update.py           Saves the result to the lead
+
+panel/              THE WEB PAGE
+  server.py           Signing in, the lead list, starting and ending a call
+  page.html           What you see
 
 docs/details.md     How it behaves in detail
 tests/              Checks that run without a phone, the internet or the CRM
@@ -135,6 +151,8 @@ After a change, try it with `python main.py --chat` and run `python -m pytest`.
 | `no model has enough requests for a call` | The free requests are used up for now. Try again later |
 | CRM error 401 | The CRM key is wrong. Check `CRM_API_KEY` for a missing letter or an extra `=` |
 | `no lead that may be called is fresh or due` | Every allowed lead was handled already. Choose one with `--lead ID` |
+| `The page cannot start` | Fill in `PANEL_EMAIL` and `PANEL_PASSWORD` in `.env` |
+| The page shows no leads | No lead in the lists of `CRM_SERVICE` has a number from `LIVE_ALLOWED_NUMBERS`. Several lists are separated by commas |
 | `CRM NOT updated` | The result is safe in `calls/`. Run the command that is printed below the message |
 | The agent answers other people in the room | It hears them too. Test in a quiet place |
 
@@ -149,7 +167,7 @@ After a change, try it with `python main.py --chat` and run `python -m pytest`.
 ## Before real customers
 
 - A paid AI plan. Groq's free plan allows about 100 requests a day and 8,000 tokens a minute for each model.
-- A server. Today the laptop must stay online for the whole call.
+- A server. Today the laptop must stay online for the whole call, and the web page opens only on that laptop.
 - The rules for AI sales calls in India.
 - Confirmation from the company: Business Scale-Up Shastra turnover range and modules, Productivity Shastra hours per
   week, and batch dates. Until then the agent does not answer these.

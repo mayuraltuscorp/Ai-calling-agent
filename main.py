@@ -52,7 +52,25 @@ def chat(crm: CRM | None = None, lead: dict | None = None) -> None:
     print(f"\nOutcome: {result['outcome']}, interest: {result['interest']}\n{result['summary']}")
 
 
-async def check(speech: Speech, plivo: Plivo, phone: str | None) -> bool:
+class Terminal:
+    """Where the person who starts a call sits. The web page in panel/ has its own version."""
+
+    def say(self, text: str) -> None:
+        print(text)
+
+    async def agrees(self) -> bool:
+        typed = await asyncio.to_thread(
+            input, "Does the owner of this phone agree to an AI call that is transcribed? Type yes: ")
+        return typed.strip().lower() == "yes"
+
+    def ringing(self, phone_call: PhoneCall) -> None:
+        pass
+
+    def finished(self, result: dict) -> None:
+        pass
+
+
+async def check(speech: Speech, plivo: Plivo, phone: str | None, say=print) -> bool:
     """Tests everything a call needs, at the same time."""
     async def phone_line():
         return await plivo.account()
@@ -85,12 +103,12 @@ async def check(speech: Speech, plivo: Plivo, phone: str | None) -> bool:
     reasons = why_not(phone)
     if not settings.public_base_url and not tunnel_program():
         reasons.append("cloudflared is missing: winget install --id Cloudflare.cloudflared")
-    print("Settings   " + ("NOT READY: " + "; ".join(reasons) if reasons else "ok"))
+    say("Settings   " + ("NOT READY: " + "; ".join(reasons) if reasons else "ok"))
     tests = {"Plivo": phone_line, "Speech": voice, "Reasoning": reasoning}
     results = await asyncio.gather(*(test() for test in tests.values()), return_exceptions=True)
     for name, result in zip(tests, results):
         bad = isinstance(result, BaseException)
-        print(f"{name:<10} {'NOT READY: ' if bad else 'ok, '}{result}")
+        say(f"{name:<10} {'NOT READY: ' if bad else 'ok, '}{result}")
     return not reasons and not any(isinstance(r, BaseException) for r in results)
 
 
@@ -107,33 +125,34 @@ def report(result: dict) -> str:
     return "\n".join(lines)
 
 
-async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool, stand_in: bool = False) -> int:
+async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool, stand_in: bool = False,
+               desk: Terminal | None = None) -> int:
+    desk = desk or Terminal()
     speech, plivo = Speech(), Plivo()
     agent = Agent(lead)
     phone_call = PhoneCall(agent, speech, plivo)
     try:
         if only_check:
-            return 0 if await check(speech, plivo, phone) else 1
+            return 0 if await check(speech, plivo, phone, desk.say) else 1
         # The public address takes 10 to 40 seconds, so it is prepared while the checks run and you answer.
         async with server(phone_call.app):
             address = public_address()
             opening = asyncio.create_task(address.__aenter__())
             try:
-                if not await check(speech, plivo, phone):
+                if not await check(speech, plivo, phone, desk.say):
                     return 1
-                print(f"\nThis will ring the phone ending {phone[-4:]} and use Plivo credit.")
+                desk.say(f"\nThis will ring the phone ending {phone[-4:]} and use Plivo credit.")
                 if crm:
-                    print(f"Afterwards the CRM lead {lead['name'] or lead['id']} is updated: activity resolution, "
-                          "follow-up and a note.")
-                agreed = await asyncio.to_thread(
-                    input, "Does the owner of this phone agree to an AI call that is transcribed? Type yes: ")
-                if agreed.strip().lower() != "yes":
+                    desk.say(f"Afterwards the CRM lead {lead['name'] or lead['id']} is updated: activity resolution, "
+                             "follow-up and a note.")
+                if not await desk.agrees():
                     return 1
                 await asyncio.gather(*(speech.speak(piece) for piece in sentences(agent.opening)))  # ready to play
                 if not opening.done():
-                    print("Waiting for the public address...")
+                    desk.say("Waiting for the public address...")
                 base_url = await opening
-                print("Ringing...")
+                desk.say("Ringing...")
+                desk.ringing(phone_call)
                 await phone_call.run(phone, base_url)
             finally:
                 if not opening.done():
@@ -142,12 +161,12 @@ async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool,
                 if not opening.cancelled() and not opening.exception():
                     await address.__aexit__(None, None, None)
     except (NotCalled, httpx.HTTPError) as error:
-        print(f"Not called: {error or type(error).__name__}")
+        desk.say(f"Not called: {error or type(error).__name__}")
         return 1
     finally:
         await speech.close()
         await plivo.client.aclose()
-    finish(phone, crm, agent, phone_call, stand_in)
+    desk.finished(await asyncio.to_thread(finish, phone, crm, agent, phone_call, stand_in))
     return 0
 
 
@@ -168,8 +187,8 @@ def try_again(result: dict, lead: dict, now: datetime) -> None:
     result["retry"] = f"Try again on {later:%d %b at %H:%M}."
 
 
-def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall, stand_in: bool) -> None:
-    """Keep the result on this computer first, then update the CRM."""
+def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall, stand_in: bool) -> dict:
+    """Keep the result on this computer first, then update the CRM. "saved" says how that went."""
     if agent.outcome in ("opt_out", "wrong_number") and not stand_in:  # then the lead is blocked, not your phone
         block_number(phone)
     now = datetime.now(IST)
@@ -181,13 +200,16 @@ def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall, sta
     file = CALLS / f"{now:%Y-%m-%d-%H%M%S}.json"
     file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\n{report(result)}\n\nSaved to {file}")
-    if crm:
-        try:
-            print("CRM updated:", ", ".join(save_call(crm, result, agent.models)) or "nothing new")
-            if not result["resolution"]:
-                print("Activity resolution not set:", result["resolution_reason"])
-        except (CRMError, ValueError) as error:
-            print(f"CRM NOT updated: {error}\nTry again with: python -m crm.update {file.relative_to(CALLS.parent)}")
+    if not crm:
+        return {**result, "saved": "Not a CRM lead, so nothing was updated there."}
+    try:
+        saved = f"CRM updated: {', '.join(save_call(crm, result, agent.models)) or 'nothing new'}"
+        if not result["resolution"]:
+            saved += f"\nActivity resolution not set: {result['resolution_reason']}"
+    except (CRMError, ValueError) as error:
+        saved = f"CRM NOT updated: {error}\nTry again with: python -m crm.update {file.relative_to(CALLS.parent)}"
+    print(saved)
+    return {**result, "saved": saved}
 
 
 def main() -> int:

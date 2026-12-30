@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     max_call_seconds: int = 480
     public_base_url: str = ""  # leave empty to open a temporary address for each call
 
+    # The web page to start calls from: the one person who may sign in
+    panel_email: str = ""
+    panel_password: str = ""
+    panel_port: int = 8000
+
     # Reasoning. The first model answers; the others take over when it is busy or out of quota.
     llm_api_key: str = ""
     llm_base_url: str = "https://api.groq.com/openai/v1"
