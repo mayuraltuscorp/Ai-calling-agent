@@ -26,7 +26,8 @@ def note_text(result: dict) -> str:
     if result.get("email"):
         text += f" Email: {result['email']}{'' if result.get('email_confirmed') else ' (not confirmed by them)'}."
     if result["outcome"] == "meeting" and result["follow_up_at"]:
-        text += " To do: send the details and a Google Meet link for the 15 minute call with Mitul or Rohan."
+        text += (" To do: send the details and a Google Meet link for the 15 minute call with Mitul or Rohan." if result.get("email") else
+                 " To do: Mitul or Rohan call them on this number. They gave no email address.")
     if result.get("retry"):
         text += f" {result['retry']}"
     if result.get("resolution"):

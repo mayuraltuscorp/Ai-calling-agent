@@ -68,7 +68,7 @@ def normalise(text: str) -> str:
 
 
 SHORT_YES = set("yes yeah yep ya ok okay hmm hm haan han ji right sure achha accha theek thik hai "
-                "हाँ हां जी ओके अच्छा ठीक है हम्म येस".split())
+                "हाँ हां जी ओके अच्छा ठीक है हम्म येस यस यश".split())  # "yes" was once heard as the name "यश"
 _TIME = re.compile(
     r"\b(at|around|after|by|before) \d|\d ?(am|pm|a m|p m)\b|\b(tomorrow|day after|morning|afternoon|evening|noon|(mon|tues|wednes|thurs|fri|satur|sun)day|next week|weekend"
     r"|in (\w+ ){1,2}(hours?|minutes?)|o'?clock|baje|kal|parso|subah|dopahar|shaam|hafte|(som|mangal|budh|guru|shukra|shani|ravi)vaa?r)\b"
@@ -429,6 +429,18 @@ def not_by_email(text: str) -> bool:
         r"\b(?:do not|don'?t) (?:\w+ ){0,4}e?[ -]?mails?\b|\bno e?[ -]?mails?\b|(?:mail|मेल)(?: \S+){0,2} (?:mat|nahi|मत|नहीं)", text, re.I))
 
 
+def rather_a_call(text: str) -> bool:
+    """"Just call me", when we asked for their email address. "Don't call me" was understood before this."""
+    return len(text.split()) <= 10 and not re.search(r"mail|मेल|@", text, re.I) and "?" not in text and bool(re.search(
+        r"\b(call|phone|ring) me\b|\bgive me a call\b|(मुझे|मुझको|हमें|mujhe).{0,12}\b(call|phone|कॉल|फोन|फ़ोन).{0,4}(कर|kar)", text, re.I))
+
+
+def asks_where_the_number_is_from(text: str) -> bool:
+    return bool(re.search(r"\b(where|how)\b.{0,30}\b(get|got|have|find|found)\b.{0,20}\b(number|contact|details|data)\b|who gave you.{0,20}(number|contact|details)"
+                          r"|(number|नंबर|contact).{0,20}(कहाँ|कहां|कैसे|किसने|किधर|kaha|kaise|kisne)|(कहाँ|कहां|कैसे|किसने|किधर|kaha|kaise|kisne).{0,20}(number|नंबर|contact)", text, re.I)
+                and re.search(r"\b(my|you)\b|मेरा|मेरे|आप|mera|aap", text, re.I))
+
+
 def looks_like_address(text: str) -> bool:
     """An attempt to give an address, perhaps not understood or not finished."""
     words = _address_words(text)
@@ -444,7 +456,7 @@ def spell(address: str) -> str:
 
 
 _NO = {"no", "nope", "nahi", "not", "wrong", "incorrect", "galat", "don't", "dont"}
-_YES = SHORT_YES | {"correct", "perfect", "exactly", "can", "sahi", "bilkul", "सही", "बिल्कुल", "बिलकुल", "करेक्ट"}
+_YES = SHORT_YES - {"यश"} | {"correct", "perfect", "exactly", "can", "sahi", "bilkul", "सही", "बिल्कुल", "बिलकुल", "करेक्ट"}
 
 _ASKS = set("what how why when who which where kya kaise kyun kaun kitna क्या कैसे क्यों कब कौन कौनसा कितना कितनी कहाँ कहां".split())
 _ENGLISH = set("the is i to what you my that for and are of it can do we but this how at be have not me".split())
@@ -495,4 +507,6 @@ def says_no(text: str) -> bool:
 
 def says_yes(text: str) -> bool:
     words = normalise(text).lower().split()
+    if only_yes(text) and "?" not in text:
+        return True
     return len(words) <= 8 and "?" not in text and bool(_YES & set(words)) and not (_NO | _ASKS | {"but"}) & set(words)

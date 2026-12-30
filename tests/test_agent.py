@@ -905,3 +905,50 @@ def test_no_time_is_called_booked_before_there_is_one(make_agent):
     agent = make_agent(plan(action="meeting", language="hi", say="मैं आपके लिए 15 मिनट का समय बुक कर लेती हूँ।", ask="आप किस दिन और किस समय उपलब्ध हैं?"))
     agent.overviewed = agent.offered = True
     assert agent.reply("[unclear] चलिए बात करते हैं") == "आप किस दिन और किस समय उपलब्ध हैं?" and agent.outcome == "meeting"
+
+
+@pytest.mark.parametrize("text, language", [("आप मुझे एक चीज बताइए आपको मेरा number कहाँ से मिला?", 1), ("how did you get my number?", 0), ("where have you got my contact details from", 0), ("मेरा नंबर किसने दिया?", 1)])
+def test_where_the_number_is_from_is_never_made_up(make_agent, text, language):
+    """A real call: "from our business network", which nobody had told the agent."""
+    agent = make_agent()
+    agent.overviewed = agent.offered = True
+    assert LINES["number_from"][language] in agent.reply(text)
+    assert not agent.fake.seen and "where we got their number" in agent.unanswered
+
+
+@pytest.mark.parametrize("text", ["what is your number?", "how many people do you have?", "how do I get the details?", "मेरा number लिख लीजिए", "my number of staff is ten"])
+def test_other_numbers_are_another_matter(text):
+    assert not rules.asks_where_the_number_is_from(text)
+
+
+@pytest.mark.parametrize("text", ["आप मुझे call कर लो", "just call me", "मुझे फोन कर दीजिए"])
+def test_who_wants_a_call_is_not_asked_for_the_address_again(make_agent, text):
+    agent = agreed(make_agent)
+    agent.email, agent.asking = "", "email"
+    assert "email address" not in agent.reply(text) and not agent.asking and agent.when and agent.outcome == "meeting" and not agent.fake.seen
+
+
+def test_a_call_and_an_address_together_keep_the_address():
+    assert not rules.rather_a_call("mail me the details and call me") and not rules.rather_a_call("will you call me on Saturday?")
+
+
+def test_a_yes_heard_as_a_name():
+    assert rules.says_yes("[unclear] यश") and rules.only_yes("[unclear] यश") and not rules.says_yes("मेरा नाम यश शर्मा")
+
+
+def test_a_question_they_said_yes_to_is_not_asked_again(make_agent):
+    question = "Would you like to know how the implementation works with your current staff?"
+    agent = make_agent(plan(say="PS gives you systems.", ask=question), plan(say="Yes, we can go through that.", ask=question))
+    agent.overviewed = True
+    assert question in agent.reply("team management")
+    assert question not in agent.reply("[unclear] यश") and "They said yes to it" in agent.fake.seen[2]["messages"][0]["content"]
+
+
+def test_a_second_challenge_does_not_replace_the_first(make_agent):
+    agent = make_agent(plan(notes={"problem": "Not enough leads, short of sales team"}), plan(notes={"problem": "Team management is the bigger issue"}),
+                       plan(notes={"problem": "Not enough leads, small sales team, team management"}))
+    agent.reply("I am not able to generate more leads, I am short of my sales team")
+    agent.reply("team management")
+    assert agent.notes["problem"] == "Not enough leads, short of sales team; Team management is the bigger issue"
+    agent.reply("yes, both")
+    assert agent.notes["problem"] == "Not enough leads, small sales team, team management"

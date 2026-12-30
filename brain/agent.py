@@ -137,6 +137,8 @@ LINES = {
               "कोई बात नहीं। समय तय करने के लिए हमारे colleague आपको call करेंगे। और कुछ जानना चाहेंगे?"),
     "about": ("I am the AI assistant from Altus Corp. We help business owners save time and build systems.",
               "मैं Altus Corp की AI assistant हूँ। हम business owners का समय बचाने और systems बनाने में मदद करते हैं।"),
+    "number_from": ("I do not have that information. I have noted your question, and a colleague will answer it.",
+                    "ये जानकारी मेरे पास नहीं है। मैंने आपका सवाल नोट कर लिया है, हमारे colleague आपको बता देंगे।"),
     "more": ("Would you like to know more?", "क्या आप और जानना चाहेंगे?"),
     "details": ("Our team can share the details with you.", "हमारी team आपको details भेज देगी।"),
     "moment": ("One moment, please.", "एक second, please।"),
@@ -280,6 +282,8 @@ class Agent:
         again_price = rules.asks_the_price(text) and not rules.program_named(text) and self._fees(text) in self._last_line()  # they meant the other price
         if rules.asks_the_orientation_price(text) or again_price:  # one costs money and the other does not, so it is not left to a model
             return {"action": "continue", "say": self._fees(text, "spoken_orientation_fees"), "facts": ["ps_orientation", "bss_orientation"]}
+        if rules.asks_where_the_number_is_from(text):  # a model made up a "business network"
+            return {"action": "continue", "say": LINES["number_from"][self._in_hindi(text)]}
         if rules.asks_our_areas(text):  # a model named the caller's own trade as ours
             hindi = self._in_hindi(text)
             return {"action": "continue", "say": KNOWLEDGE["spoken_areas"][hindi], "facts": ["company", "bss_orientation"]}
@@ -353,9 +357,12 @@ class Agent:
             return self.think(text, '\n\nThey asked a question, so the call is not over: answer it, with action "continue".', again=True)
         if plan.get("action") == "goodbye" and rules.asks_for_language(text):
             return about  # they want to go on in the other language
+        said_yes = rules.only_yes(text)
         if not again and self._asked_before(plan.get("ask")):
-            return self.think(text, f"\n\nYou already asked: {plan['ask']} Do not ask it again in any wording. "
-                                    "Offer concrete examples to choose from, or move on.", again=True)
+            return self.think(text, f"\n\nYou already asked: {plan['ask']} Do not ask it again in any wording. " + (
+                "They said yes to it, so tell them that now, from FACTS." if said_yes else "Offer concrete examples to choose from, or move on."), again=True)
+        if again and said_yes and plan.get("say") and self._asked_before(plan.get("ask")):
+            plan["ask"] = ""  # "I already said yes to that"
         return plan
 
     def _useful_facts(self, text: str) -> list[str]:
@@ -441,6 +448,8 @@ class Agent:
         elif not self.email and not self.draft and re.search(r"mail|मेल|@", text, re.I):
             self.draft = rules.spoken_email(text) or ""  # given before we asked: only to be confirmed later
         self.program = rules.program_named(text, self.overviewed and not self.program) or self.program
+        if rules.asks_where_the_number_is_from(text):
+            self.unanswered.append("where we got their number")
         if rules.wants_details(text):
             self.unanswered.append("(wants the details sent)")
         later = self.offered and not (self.when or self.later) and rules.decides_later(text)
@@ -642,6 +651,8 @@ class Agent:
             self.unanswered.append("(they do not want the details by email" + (", but on WhatsApp)" if rules.names_whatsapp(text) else ")"))
             return "email_skip"
         if self.asking == "email":
+            if rules.rather_a_call(text):
+                return "email_skip"
             if rules.says_yes(text):
                 return "email_go"
             if rules.says_no(text) or rules.is_finished(text) and not rules.looks_like_address(text):
@@ -826,9 +837,13 @@ class Agent:
             self.hindi = (self._language(text) or plan["language"]) == "hi"
         if plan.get("interest") in ("hot", "warm", "cold"):
             self.interest = plan["interest"]
+        first = self.notes.get("problem", "")
         if isinstance(plan.get("notes"), dict):
             self.notes |= {k: str(v)[:300] for k, v in plan["notes"].items()
                            if k in NOTES and v and not EMPTY.match(str(v))}
+            old, new = (set(re.findall(r"\w{4,}", p.lower())) for p in (first, self.notes.get("problem", "")))
+            if old and len(old & new) < len(old) / 2:  # another challenge: the colleague should see both
+                self.notes["problem"] = first if new <= old else f"{first}; {self.notes['problem']}"[:300]
         question = plan.get("unanswered")
         if isinstance(question, str) and len(question) > 5 and not EMPTY.match(question) and question not in self.unanswered:
             self.unanswered.append(question.strip()[:200])
