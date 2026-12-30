@@ -22,6 +22,10 @@ def safe_settings(monkeypatch, tmp_path):
     monkeypatch.setattr(resolution, "WAIT", 0)
     monkeypatch.setattr(caller, "DO_NOT_CALL", tmp_path / "do_not_call.txt")
 
+    async def answers(address):
+        return True
+    monkeypatch.setattr(caller, "_answers", answers)
+
 
 def plan(**changes) -> dict:
     return {"meaning": "", "language": "en", "say": "I see.", "ask": "", "facts": [], "action": "continue", "when": None,

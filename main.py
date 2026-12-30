@@ -53,7 +53,7 @@ def chat(crm: CRM | None = None, lead: dict | None = None) -> None:
 
 
 class Terminal:
-    """Where the person who starts a call sits. The web page in panel/ has its own version."""
+    """Where the person who starts a call sits. The CRM's button has its own version in crm/service.py."""
 
     def say(self, text: str) -> None:
         print(text)
@@ -136,7 +136,7 @@ async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool,
             return 0 if await check(speech, plivo, phone, desk.say) else 1
         # The public address takes 10 to 40 seconds, so it is prepared while the checks run and you answer.
         async with server(phone_call.app):
-            address = public_address()
+            address = public_address(desk.say)
             opening = asyncio.create_task(address.__aenter__())
             try:
                 if not await check(speech, plivo, phone, desk.say):
@@ -149,7 +149,7 @@ async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool,
                     return 1
                 await asyncio.gather(*(speech.speak(piece) for piece in sentences(agent.opening)))  # ready to play
                 if not opening.done():
-                    desk.say("Waiting for the public address...")
+                    desk.say("Waiting for the public address, usually 10 to 40 seconds...")
                 base_url = await opening
                 desk.say("Ringing...")
                 desk.ringing(phone_call)

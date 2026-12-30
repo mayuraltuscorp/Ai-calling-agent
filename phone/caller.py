@@ -228,6 +228,19 @@ async def _reachable(host: str) -> bool:
         return False
 
 
+async def _answers(address: str) -> bool:
+    """Does our fixed address lead to this program? Otherwise the phone would ring and nobody would speak."""
+    async with httpx.AsyncClient(timeout=5) as client:
+        for _ in range(3):
+            try:
+                if (await client.get(f"{address.rstrip('/')}/health")).status_code == 200:
+                    return True
+            except httpx.HTTPError:
+                pass
+            await asyncio.sleep(1)
+    return False
+
+
 class Tunnel:
     """One run of the Cloudflare tunnel program."""
 
@@ -267,16 +280,22 @@ class Tunnel:
 
 
 @asynccontextmanager
-async def public_address(port: int = PORT):
+async def public_address(say=print, port: int = PORT):
     if settings.public_base_url:
+        if not await _answers(settings.public_base_url):
+            raise NotCalled(f"{settings.public_base_url} does not lead to this computer; is its tunnel running?")
         yield settings.public_base_url
         return
-    for _ in range(3):  # Cloudflare sometimes refuses the first request
+    opened = False
+    for attempt in range(1, 4):  # Cloudflare sometimes refuses the first request
+        if attempt > 1:
+            say(f"That public address did not work. Trying a new one ({attempt} of 3)...")
         tunnel = Tunnel(port)
         try:
             limit = time.monotonic() + 60
             if not await tunnel.start():
                 continue
+            opened = True
             while not (ready := await _reachable(tunnel.url.removeprefix("https://"))) and time.monotonic() < limit:
                 await asyncio.sleep(1)
             if ready:
@@ -284,4 +303,7 @@ async def public_address(port: int = PORT):
                 return
         finally:
             await tunnel.stop()
+    if opened:
+        raise NotCalled("Cloudflare gave 3 temporary addresses, but none of them could be reached. This is usually a fault at "
+                        "Cloudflare: try again later, or set a fixed address as PUBLIC_BASE_URL")
     raise NotCalled(f"no public address after 3 tries; check the internet connection ({tunnel.last_line})")

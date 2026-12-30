@@ -4,6 +4,7 @@ import json
 import math
 from array import array
 from datetime import datetime
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -12,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from phone import caller
 from brain.agent import IST
-from phone.caller import NotCalled, PhoneCall, Plivo, why_not
+from phone.caller import NotCalled, PhoneCall, Plivo, _answers, why_not
 from config import normalise_phone, settings
 from conftest import plan
 from phone.conversation import FRAME_BYTES, UNFINISHED, Conversation, Listener, Piece, chunks, sentences
@@ -348,3 +349,88 @@ def test_silence_is_added_when_the_service_keeps_waiting():
         return talk.ears.got, noise
     got, noise = asyncio.run(go())
     assert [s == noise for s in got] == [True, True, False, True] and not any(got[2])  # the caller's sound always goes through
+
+
+# ---- the public address ----
+
+@pytest.fixture
+def addresses(monkeypatch):
+    """Temporary addresses that work or not, in this order. None: the tunnel program itself did not get one."""
+    def use(*states):
+        states, stopped = list(states), []
+
+        class FakeTunnel:
+            last_line = "no output"
+
+            def __init__(self, port):
+                self.works = states.pop(0)
+                self.url = f"https://{'good' if self.works else 'dead'}.trycloudflare.com"
+
+            async def start(self):
+                return self.works is not None
+
+            async def stop(self):
+                stopped.append(self.url)
+
+        async def reachable(host):
+            return host.startswith("good")
+        clock = iter(range(0, 100000, 25))
+        monkeypatch.setattr(settings, "public_base_url", "")
+        monkeypatch.setattr(caller, "Tunnel", FakeTunnel)
+        monkeypatch.setattr(caller, "_reachable", reachable)
+        monkeypatch.setattr(caller, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+        real = asyncio.sleep
+        monkeypatch.setattr(caller, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": lambda seconds: real(0)}))
+        return stopped
+    return use
+
+
+def open_address(said):
+    async def go():
+        async with caller.public_address(said.append) as address:
+            return address
+    return asyncio.run(go())
+
+
+def test_a_dead_temporary_address_is_replaced_and_said(addresses):
+    stopped, said = addresses(False, True), []
+    assert open_address(said) == "https://good.trycloudflare.com" and len(stopped) == 2
+    assert len(said) == 1 and "2 of 3" in said[0]
+
+
+def test_addresses_that_never_work_are_explained(addresses):
+    addresses(False, False, False)
+    with pytest.raises(caller.NotCalled, match="fault at Cloudflare.*PUBLIC_BASE_URL"):
+        open_address([])
+
+
+def test_no_address_at_all_points_to_the_internet_connection(addresses):
+    addresses(None, None, None)
+    with pytest.raises(caller.NotCalled, match="check the internet connection"):
+        open_address([])
+
+
+def test_a_fixed_address_that_leads_nowhere_is_noticed_before_ringing(monkeypatch):
+    assert open_address([]) == "https://test.example"
+
+    async def silent(address):
+        return False
+    monkeypatch.setattr(caller, "_answers", silent)
+    with pytest.raises(caller.NotCalled, match="does not lead to this computer"):
+        open_address([])
+
+
+@pytest.mark.parametrize("answers, expected", [([200], True), ([530, "down", 200], True), ([530, 530, 530], False)])
+def test_the_fixed_address_is_asked_up_to_three_times(monkeypatch, answers, expected):
+    asked, real_client, real_sleep = [], httpx.AsyncClient, asyncio.sleep
+
+    def reply(request):
+        asked.append(str(request.url))
+        answer = answers[len(asked) - 1]
+        if answer == "down":
+            raise httpx.ConnectError("down")
+        return httpx.Response(answer)
+    monkeypatch.setattr(caller.httpx, "AsyncClient", lambda **options: real_client(transport=httpx.MockTransport(reply)))
+    monkeypatch.setattr(caller.asyncio, "sleep", lambda seconds: real_sleep(0))
+    assert asyncio.run(_answers("https://agent.example/")) is expected
+    assert asked == ["https://agent.example/health"] * len(answers)

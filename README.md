@@ -9,7 +9,7 @@ with the team. Then it saves the result back to the CRM.
 
 **On this page:** [How it works](#how-it-works) · [Set up](#set-up) · [Commands](#commands) ·
 [What is in this repo](#what-is-in-this-repo) · [Where to change things](#where-to-change-things) ·
-[The web page](#the-web-page) · [If something goes wrong](#if-something-goes-wrong) · [Safety](#safety) · [Working on it together](#working-on-it-together)
+[The button in the CRM](#the-button-in-the-crm) · [If something goes wrong](#if-something-goes-wrong) · [Safety](#safety) · [Working on it together](#working-on-it-together)
 
 ## How it works
 
@@ -67,7 +67,7 @@ Open Command Prompt in this folder and run `venv\Scripts\activate` first, each t
 |---|---|---|
 | `python main.py --chat` | Talk to the agent by typing. The best way to try a change | No |
 | `python main.py --check` | Tests every service | No |
-| `python -m panel.server` | Opens the [web page](#the-web-page) to start calls from | When you press Call |
+| `python -m crm.service` | Waits for the [button in the CRM](#the-button-in-the-crm) | When somebody presses it |
 | `python main.py` | Calls the number in `LIVE_ALLOWED_NUMBERS` | **Yes** |
 | `python main.py --crm` | Calls the next CRM lead, then updates that lead | **Yes** |
 | `python -m crm.fetch` | Lists the newest leads. Changes nothing | No |
@@ -86,16 +86,31 @@ You can add these to `main.py`:
 
 Every call is saved in `calls/` with its transcript. That folder is private and stays on your computer.
 
-## The web page
+## The button in the CRM
 
-A private page for the person who runs the calls. It shows the leads you may call, starts a call, shows the conversation
-while it happens and then the result. **End call** hangs up.
+The team starts calls from the lead page in the CRM. There is no separate page and no separate login: the CRM decides who
+may press the button. Its server then talks to this program, which runs on the same machine.
 
-1. In `.env`, fill in `PANEL_EMAIL` and `PANEL_PASSWORD` (at least 12 characters). Only this one person can sign in.
-2. Run `python -m panel.server` and open http://127.0.0.1:8000.
+1. In `.env`, fill in `AGENT_KEY`. The comment above it shows how to make one. The CRM's server needs the same key.
+2. Run `python -m crm.service`. It listens at http://127.0.0.1:8000, on that machine only.
 
-To give the page to somebody else, change the two lines and start it again. A call from the page follows the same rules
-as `python main.py --crm`. For now the page opens only on the computer where it runs.
+Every request carries the header `Authorization: Bearer <AGENT_KEY>`:
+
+| Request | What it does | Answer |
+|---|---|---|
+| `POST /api/call` with `{"lead_id": "...", "agreed": true}` | Calls that lead | 409 if a call is already running |
+| `GET /api/state` | Says how the call is going | `lead_id`, `stage`, `problem`, `talk`, `result` |
+| `POST /api/end` | Hangs up | 409 if nobody is on the phone |
+
+The stages are `idle`, `preparing`, `ringing`, `talking`, `saving`, then `finished`, or `failed` with the reason in
+`problem`. `agreed` means that the owner of the phone agreed to an AI call that is transcribed. A call from the CRM follows
+the same rules as `python main.py --crm`.
+
+### A fixed address
+
+Plivo must reach this program during a call. Without a fixed address, each call opens a temporary one at Cloudflare, and on
+some days those do not work. In the company's Cloudflare account, make a tunnel from an address such as
+`https://agent.example.com` to `http://127.0.0.1:8011`, and set that address as `PUBLIC_BASE_URL` in `.env`.
 
 ## What is in this repo
 
@@ -117,10 +132,7 @@ crm/                THE LEADS
   fetch.py            Reads leads and picks who is next
   resolution.py       Picks the activity resolution after the call
   update.py           Saves the result to the lead
-
-panel/              THE WEB PAGE
-  server.py           Signing in, the lead list, starting and ending a call
-  page.html           What you see
+  service.py          What the "Call with AI" button in the CRM talks to
 
 docs/details.md     How it behaves in detail
 tests/              Checks that run without a phone, the internet or the CRM
@@ -151,8 +163,9 @@ After a change, try it with `python main.py --chat` and run `python -m pytest`.
 | `no model has enough requests for a call` | The free requests are used up for now. Try again later |
 | CRM error 401 | The CRM key is wrong. Check `CRM_API_KEY` for a missing letter or an extra `=` |
 | `no lead that may be called is fresh or due` | Every allowed lead was handled already. Choose one with `--lead ID` |
-| `The page cannot start` | Fill in `PANEL_EMAIL` and `PANEL_PASSWORD` in `.env` |
-| The page shows no leads | No lead in the lists of `CRM_SERVICE` has a number from `LIVE_ALLOWED_NUMBERS`. Several lists are separated by commas |
+| `The service cannot start` | Fill in `AGENT_KEY` in `.env` |
+| `Cloudflare gave 3 temporary addresses, but none ...` | A fault at Cloudflare, not on your computer. Try again later, or use a [fixed address](#a-fixed-address) |
+| `... does not lead to this computer` | The tunnel of the fixed address is not running, or it does not lead to port 8011 |
 | `CRM NOT updated` | The result is safe in `calls/`. Run the command that is printed below the message |
 | The agent answers other people in the room | It hears them too. Test in a quiet place |
 
@@ -167,7 +180,8 @@ After a change, try it with `python main.py --chat` and run `python -m pytest`.
 ## Before real customers
 
 - A paid AI plan. Groq's free plan allows about 100 requests a day and 8,000 tokens a minute for each model.
-- A server. Today the laptop must stay online for the whole call, and the web page opens only on that laptop.
+- The office server, next to the CRM. Today the laptop must stay online for the whole call.
+- A [fixed address](#a-fixed-address). The temporary ones do not work every day.
 - The rules for AI sales calls in India.
 - Confirmation from the company: Business Scale-Up Shastra turnover range and modules, Productivity Shastra hours per
   week, and batch dates. Until then the agent does not answer these.
