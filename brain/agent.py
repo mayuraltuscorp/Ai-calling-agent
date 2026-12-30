@@ -28,7 +28,7 @@ for name, day in KNOWLEDGE["next_sessions"].items():
         NEXT[name.split("_")[0] + "_"] = day
         FACTS[name] = f"The next one is on {day:%A} {day.day} {day:%B} at {day.hour % 12 or 12}:{day:%M} {day:%p}. ({name.replace('_', ' ')})"
 
-ACTIONS = {"continue", "overview", "offer", "opt_out", "wrong_number", "not_interested", "callback", "meeting", "goodbye", "wait"}
+ACTIONS = {"continue", "overview", "offer", "opt_out", "wrong_number", "not_interested", "callback", "meeting", "goodbye"}
 EMPTY = re.compile(r"\s*(unknown|none|null|n/?a|not (known|mentioned|given|stated|specified)|question a colleague)", re.I)
 NOTES = ("business", "problem", "budget", "decision_maker", "timeline", "other")
 
@@ -65,8 +65,7 @@ TRUTH
 Reply with only this JSON:
 {{"language": "en" or "hi", "say": "...", "ask": "...", "facts": [ids],
 "action": "continue" | "overview" | "offer" | "meeting" (agrees to a talk with a person) | "callback" (busy, call later) |
-"not_interested" (clear refusal, not a doubt) | "opt_out" (no more calls) | "wrong_number" | "goodbye" (is finished) |
-"wait" (they are clearly talking to somebody else in the room, not to you),
+"not_interested" (clear refusal, not a doubt) | "opt_out" (no more calls) | "wrong_number" | "goodbye" (is finished),
 "when": "YYYY-MM-DDTHH:MM" if they named a day or time, else null, "unanswered": "" or the question,
 "interest": "hot" | "warm" | "cold",
 "notes": {{only what the caller said, in English, any of: business, problem, budget, decision_maker, timeline, other}}}}
@@ -81,17 +80,6 @@ FACTS
 LINES = {
     "opening": ("Hello, I am an AI assistant calling from Altus Corp. This call is transcribed. We help business "
                 "owners save time and build systems. Can we talk for 2 minutes?", None),
-    "opening_name": ("Hello {name}, I am an AI assistant calling from Altus Corp. This call is transcribed. We help business "
-                     "owners save time and build systems. Can we talk for 2 minutes?", None),
-    "goodbye_name": ("Thank you for your time, {name}. Goodbye.", "{name} जी, आपके समय के लिए धन्यवाद। नमस्ते।"),
-    "business_name": ("What does {company} do?", "{company} क्या काम करती है?"),
-    # They cannot talk now, or somebody else took the phone
-    "call_back": ("No problem. When should we call you back?", "कोई बात नहीं। हम आपको कब call करें?"),
-    "reach": ("No problem. When would be a good time to call again?", "कोई बात नहीं। दोबारा कब call करना ठीक रहेगा?"),
-    "call_then": ("Noted. We will call again on {when}. Goodbye.", "ठीक है, हम {when} दोबारा call करेंगे। नमस्ते।"),
-    "later": ("No problem, we will try again later. Goodbye.", "कोई बात नहीं, हम बाद में call करेंगे। नमस्ते।"),
-    "hold": ("Sure, take your time.", "जी, आराम से।"),
-    "sorry": ("I am sorry for the disturbance. Should we stop calling you?", "परेशानी के लिए माफ़ कीजिए। क्या हम आपको call करना बंद कर दें?"),
     "opt_out": ("Understood. I have noted that we should not call you again. Thank you.",
                 "ठीक है। मैंने नोट कर लिया है कि आपको दोबारा call नहीं करना है। धन्यवाद।"),
     "wrong_number": ("Sorry for the trouble. We will not call this number again.",
@@ -180,13 +168,7 @@ def redact(text: str) -> str:
 
 def readable(turn: dict) -> str:
     """One line of the transcript as a model provider may see it."""
-    if turn.get("private"):
-        return "[about the email address]"
-    text = redact(turn["text"])
-    if turn["speaker"] == "agent":  # the name that our own lines say
-        text = re.sub(r"^Hello \S+, I am an AI", "Hello, I am an AI", text)
-        text = re.sub(r"^\S+ जी, आपके समय", "आपके समय", re.sub(r"(for your time), \S+\. Goodbye", r"\1. Goodbye", text))
-    return text
+    return "[about the email address]" if turn.get("private") else redact(turn["text"])
 
 
 def is_plan(answer: dict) -> bool:
@@ -271,15 +253,7 @@ class Agent:
         self.email, self.draft, self.misses = "", "", 0  # confirmed; heard; times it was not understood
         self.partial = ""  # the first half of an address
         self.questions = 0  # what they asked after the overview: a sign of interest
-        self.name = rules.first_name(self.lead.get("name"))  # spoken by our own lines; never sent to a model
-        self.company = rules.company_name(self.lead.get("company"))
-        self.last = self.lead.get("last_call") or {}  # what our own note on the last call says
-        self.busy = ""  # "busy" or "reach" (somebody else answered): only the time to call back is settled
-        self.holding = False  # they asked us to wait
-        self.ignored = 0  # words in a row that were not meant for us
-        self.annoyed = False
-        self.new_person = False  # somebody is fetching the person we asked for
-        self.opening = self._agent_says(LINES["opening_name"][0].format(name=self.name) if self.name else LINES["opening"][0])
+        self.opening = self._agent_says(LINES["opening"][0])
 
     # ---- thinking ----
 
@@ -288,9 +262,6 @@ class Agent:
         stop = rules.stop_request(text)
         if stop:
             return {"action": stop, "say": ""}
-        situation = self._situation(text)
-        if situation:
-            return {"action": situation, "say": ""}
         if self.asking:
             step = self._email_step(text)
             if step:
@@ -323,8 +294,7 @@ class Agent:
             start=settings.call_window_start, end=settings.call_window_end,
             dates=" Dates: " + ", ".join(f"{now + timedelta(days=d):%a %Y-%m-%d}" for d in range(8))
             if self.offered or rules.names_a_time(text) else "",
-            lead=json.dumps({k: self.lead[k] for k in ("product", "stage", "resolution") if self.lead.get(k)}
-                            | ({"company": self.company} if self.company else {}), ensure_ascii=False) or "nothing",
+            lead=json.dumps({k: self.lead[k] for k in ("product", "stage", "resolution") if self.lead.get(k)}) or "nothing",
             notes=json.dumps(self.notes, ensure_ascii=False), facts="\n".join(f"{k}: {FACTS[k]}" for k in self._useful_facts(text)))
         hint += f"\n\nCURRENT STEP: {self._step()}"
         language = self._language(text)
@@ -347,74 +317,6 @@ class Agent:
             return self.think(text, f"\n\nYou already asked: {plan['ask']} Do not ask it again in any wording. "
                                     "Offer concrete examples to choose from, or move on.", again=True)
         return plan
-
-    def _situation(self, text: str) -> str | None:
-        """What every real call can run into: a machine, a bad moment, somebody else on the phone, an angry person."""
-        callers = sum(t["speaker"] == "caller" for t in self.transcript)
-        if callers < 3 and rules.is_machine(text):
-            return "machine"
-        if self._line("sorry") in self._last_line() and rules.says_yes(text):
-            return "opt_out"
-        if not self.annoyed and rules.is_annoyed(text):
-            return "annoyed"
-        if self.holding:
-            if rules.is_back(text):
-                return "resume"
-            return "aside" if self.ignored < 2 and not rules.is_question(text) else None
-        if rules.asks_to_wait(text):
-            return "hold"
-        if rules.did_not_hear(text):
-            return "resume"
-        if self.when or self.asking:
-            return None
-        if self.busy:
-            if not text.replace("[unclear]", "").strip(" .,"):
-                return None  # noise does not end the call
-            open_question = rules.goes_on(text) or rules.is_question(text) or rules.names_a_time(text, asked_when=True)
-            return None if open_question or re.search(r"\bhour|घंट", text, re.I) else "later"
-        if rules.names_a_time(text):
-            return None  # "I am driving, call me at 5": the model reads the time
-        if rules.not_here(text, self.name):
-            return "reach"
-        if not rules.is_busy(text, first=not self._answers()):
-            return None
-        return "later" if re.search(r"\bbye\b|बाय|नमस्ते", text, re.I) else "busy"
-
-    def _handle(self, action: str) -> str:
-        if action == "machine":  # nobody is listening, so nothing is said
-            self.ended, self.outcome = True, "no_answer"
-            self.notes = {"other": "Voicemail or a network message answered"}
-            return ""
-        if action == "annoyed":
-            self.annoyed = True
-            return self.line("sorry")
-        if action == "hold":
-            self.holding, self.ignored = True, 0
-            if self.busy == "reach":
-                self.busy, self.outcome, self.new_person = "", "incomplete", True
-            return self.line("hold")
-        if action == "aside":
-            self.ignored += 1
-            return ""
-        if action == "resume":
-            self.holding, self.ignored = False, 0
-            if self.new_person:  # they have not heard yet that this is an AI and that the call is transcribed
-                self.new_person = False
-                return self._agent_says(self.opening)
-            return self._agent_says(self._last_question(), private=self.asking == "confirm")
-        self.outcome = "callback"
-        if action == "later":
-            self.ended = True
-            return self.line("later")
-        self.busy = action
-        return self.line("reach" if action == "reach" else "call_back")
-
-    def _last_question(self) -> str:
-        for turn in reversed(self.transcript):
-            asked = [s for s in SENTENCES.split(turn["text"]) if "?" in s] if turn["speaker"] == "agent" else []
-            if asked:
-                return asked[-1].replace(" [caller interrupted]", "")
-        return self._line("business")
 
     def _useful_facts(self, text: str) -> list[str]:
         """Only what this moment needs: the free plan allows 8,000 tokens a minute for each model."""
@@ -507,19 +409,6 @@ class Agent:
         self.failures = 0
         self._remember(plan, text)
         action = plan["action"]
-        if action in ("machine", "annoyed", "hold", "aside", "resume", "busy", "reach", "later"):
-            return self._handle(action)
-        if action == "wait":
-            if not self.ignored and "[unclear]" in text and not rules.is_question(text):
-                return self._handle("aside")
-            action = "continue"  # in doubt it answers
-        self.holding, self.ignored = False, 0
-        if not self.busy and action not in ("opt_out", "wrong_number"):  # they are talking to us: what we knew still counts
-            self.notes = {k: self.last[k] for k in ("business", "problem") if self.last.get(k)} | self.notes
-        if self.busy and rules.goes_on(text):
-            self.busy, self.outcome = "", "incomplete"
-        if self.busy and action not in ("opt_out", "wrong_number", "not_interested", "goodbye"):
-            action = "callback"
         if action == "dates":
             return self._dates(text)
         if action == "which_day":
@@ -539,8 +428,6 @@ class Agent:
                 self.when = None
             elif self.outcome == "incomplete":
                 self.outcome = "completed"
-            if action == "goodbye" and self.name and self.outcome == "meeting":
-                return self._agent_says(self._line("goodbye_name").format(name=self.name))
             return self.line(action)
 
         when = self._time(plan.get("when")) if rules.names_a_time(
@@ -581,9 +468,6 @@ class Agent:
             say += "." if say and say[-1] not in ".!\u0964" else ""
             return self._agent_says(f"{say} {self._line('overview')}")
         if action == "continue" and not (self.overviewed or self.offered or self.when) and "?" not in say + ask:
-            if "business" not in self.notes and self.company:
-                ours = self._line("business_name").format(company=self.company)
-                return self._agent_says(f"{say} {ours if not self._asked_before(ours) else self._line('business')}")
             missing = "business" if "business" not in self.notes else "challenge" if "problem" not in self.notes else "impact"
             if not self._asked_before(self._line(missing)):
                 ask = self._line(missing)
@@ -593,9 +477,6 @@ class Agent:
             self.outcome = action
             if when and when != self.when:
                 self.when = when
-                if self.busy:  # they are driving or in a meeting: no more questions
-                    self.ended = True
-                    return self._agent_says(self._line("call_then").format(when=self._spoken(when)))
                 answered = say if "?" in text else ""
                 return self._agent_says(f"{answered} {self._time_agreed(action)}", private=self.asking == "confirm")
             if not self.when:
@@ -636,8 +517,6 @@ class Agent:
 
     def _in_order(self, action: str, text: str) -> str:
         """The model proposes the next step; this keeps the steps in order."""
-        if self.busy or self.annoyed and action == "not_interested":
-            return action  # nobody is persuaded who is busy or angry
         if action == "not_interested" and not self.when:
             # One honest try before the overview and one after it. "Don't call me" never comes here: it ends the call.
             again = "objection" if self.overviewed or self.offered else "pitch"
@@ -662,9 +541,6 @@ class Agent:
         return action
 
     def _step(self) -> str:
-        if self.busy:
-            who = "Somebody else answered the phone. If they ask, say in one sentence who you are. " if self.busy == "reach" else "They cannot talk now. "
-            return who + 'Only find out when to call again: action "callback", with "when" if they named it. Nothing about the programs.'
         if self.when:
             return "a time is agreed. Answer what they ask, then end the call."
         if "objection" in self.persuaded and not self.offered:
@@ -675,16 +551,7 @@ class Agent:
         if self.overviewed:
             chosen = {"ps_": " The caller means PS: answer about PS only.", "bss_": " The caller means BSS: answer about BSS only."}
             return "3 or 4. Both orientations were presented. Do not present them again." + chosen.get(self.program, "")
-        step = "1 or 2. The orientations were not presented yet. Do not name them unless they ask."
-        if self.last and self._answers() < 1:
-            known = "; ".join(f"{k}: {redact(self.last[k])}" for k in ("business", "problem") if self.last.get(k))
-            step = (f"1. You spoke before. Say 'last time', never when it was. What they told you then: {known}. Do not ask for it again. In \"say\" remind "
-                    "them of it in a few words of your own, and in \"ask\" ask whether it is still so or what has changed. If they are somebody else, do not mention that talk. " + step[8:])
-        elif self.company and "business" not in self.notes:
-            step += f" Their company is {self.company}, says the CRM: ask what it does, not what it is called."
-        if self.company:
-            step += f" {self.company} is the company, not the person: never address them by it."
-        return step
+        return "1 or 2. The orientations were not presented yet. Do not name them unless they ask."
 
     # ---- the email address: understood here, so it never goes to a model provider ----
 
@@ -788,7 +655,6 @@ class Agent:
         """The model's line without any sentence that claims something the facts do not say."""
         line = re.sub(r"\s+", " ", line).strip() if isinstance(line, str) else ""
         caller = " ".join(t["text"] for t in self.transcript if t["speaker"] == "caller")
-        caller += " " + " ".join([self.company, *(str(self.last.get(k) or "") for k in ("business", "problem"))])
         caller += f" {spoken_time} {LINES['opening'][0]} {LINES['offer'][0]}"  # numbers in our own lines may be repeated
         if self.offered:  # it may propose a day and an hour for the talk
             days = [datetime.now(IST) + timedelta(days=d) for d in range(8)]

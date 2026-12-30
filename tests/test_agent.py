@@ -567,3 +567,49 @@ def test_a_day_without_an_hour_is_asked_about(make_agent):
     ("in two hours", 13, True), ("quarter to five tomorrow", 16, True), ("tomorrow noon", 12, True)])
 def test_the_hour_must_have_been_said(text, hour, said):
     assert rules.names_the_hour(text, hour) is said
+
+
+# ---- the end, once everything is agreed ----
+
+def agreed(make_agent, *plans):
+    agent = make_agent(*plans)
+    agent.overviewed = agent.offered = agent.hindi = True
+    agent.when, agent.email, agent.outcome = datetime.now(IST) + timedelta(days=1), "a@b.com", "meeting"
+    agent._agent_says(agent._line("email_done").format(when="कल 3 बजे"))
+    return agent
+
+
+@pytest.mark.parametrize("text", ["ठीक है धन्यवाद", "OK thank you", "[unclear] thanks", "शुक्रिया"])
+def test_thank_you_ends_an_agreed_call(make_agent, text):
+    agent = agreed(make_agent)
+    agent.reply(text)
+    assert agent.ended and agent.outcome == "meeting" and agent.when and not agent.fake.seen
+
+
+def test_okay_after_the_last_words_ends_the_call(make_agent):
+    agent = agreed(make_agent, plan(say="हम कल 3 बजे मिलेंगे।", ask=""))
+    assert agent.reply("[unclear] अच्छा yes") == "जी, बोलिए।"
+    agent.reply("[unclear] OK")
+    assert agent.ended
+
+
+def test_the_same_sentence_is_not_said_again_after_all_is_agreed(make_agent):
+    same = plan(say="हम बुधवार को 3 बजे Google Meet पर मिलेंगे।", ask="")
+    agent = agreed(make_agent, same, same)
+    agent.reply("मैं office में रहूँगा उस दिन")
+    assert not agent.ended
+    assert agent.reply("मेरे partner भी वहाँ रहेंगे") == "आपके समय के लिए धन्यवाद। नमस्ते।" and agent.ended
+
+
+def test_a_question_after_everything_is_agreed_is_still_answered(make_agent):
+    agent = agreed(make_agent, plan(say="वो 15 minutes की बात होगी।", ask=""))
+    agent.reply("धन्यवाद, लेकिन कितना time लगेगा?")
+    assert not agent.ended and len(agent.fake.seen) == 1
+
+
+def test_it_does_not_claim_to_have_booked_or_sent_anything(make_agent):
+    agent = make_agent(plan(action="offer", say="मैं आपका slot book कर देती हूँ।", ask=""), plan(say="मैं आपको link भेज दूँगी।", ask=""))
+    agent.overviewed = agent.hindi = True
+    assert "book" not in agent.reply("BSS वाला ठीक लगता है मुझे")
+    agent.when, agent.offered, agent.asking = datetime.now(IST) + timedelta(days=1), True, "email"
+    assert "भेज दूँगी" not in agent.reply("ठीक है तो अभी क्या है?")

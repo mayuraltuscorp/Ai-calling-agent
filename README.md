@@ -28,7 +28,7 @@ What happens in a call:
 
 The agent does **not** send the email or create the Google Meet link. Its note in the CRM asks the team to do that.
 
-More detail, such as how it reacts to voicemail or a busy person: [docs/details.md](docs/details.md).
+More detail, such as how it agrees a time and an email address: [docs/details.md](docs/details.md).
 
 ## Set up
 

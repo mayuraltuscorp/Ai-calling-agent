@@ -12,12 +12,8 @@ Which leads are called is in [api.md](api.md#which-leads-are-called).
 
 ## What it knows about the person
 
-| What | Where it comes from | Sent to the AI model? |
-|---|---|---|
-| Name | The lead. Entries that are not real names ("zzz", "Test") are not spoken | No |
-| Company | The lead | Yes |
-| The last call | Only the agent's own notes on the lead, never notes written by people | Yes |
-| Email address | Said in the call, understood on this computer (`spoken_email` in `brain/rules.py`) | No |
+The AI model is told the product, stage and resolution of the lead. It is never told the name, phone number or email
+address. An email address said in the call is understood on this computer (`spoken_email` in `brain/rules.py`).
 
 ## The order of a call
 
@@ -42,13 +38,9 @@ If they say no, the agent tries once before the overview (`pitch`) and once afte
 
 | What happens | What the agent does |
 |---|---|
-| They are driving or in a meeting | Asks when to call back, then ends the call |
-| "One minute please" | Waits up to 45 seconds, then repeats its question |
-| "Sorry?" | Repeats its question |
-| They talk to somebody else in the room | Usually stays quiet once |
-| Somebody else answers | Says who it is and asks when to try again. It does not mention the last call |
-| Voicemail | Says nothing and ends the call |
-| They are angry | Apologises, and asks whether to stop calling |
+| "Call me later" | Agrees a time to call back |
+| "Don't call me", or a wrong number | Ends the call at once and never calls that number again |
+| Nobody says anything | Asks once whether they are still there, then ends the call |
 | No answer, or busy without naming a time | Sets a follow-up: three hours later, or the next morning |
 
 After three unanswered calls in a row it sets no more follow-ups. A time that is already agreed is never overwritten.
