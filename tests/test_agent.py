@@ -571,6 +571,16 @@ def test_today_is_an_answer_to_which_day(make_agent, monkeypatch):
         assert agent.when == datetime(2026, 12, 30, 17, tzinfo=IST) and "Wednesday 30 December at 5 PM" in said
 
 
+def test_an_agreed_time_can_be_moved_to_today(make_agent, monkeypatch):
+    now = datetime(2026, 12, 30, 14, 20, tzinfo=IST)
+    monkeypatch.setattr("brain.agent.datetime", type("Now", (datetime,), {"now": classmethod(lambda cls, zone=None: now)}))
+    agent = make_agent(plan(action="meeting", when="2026-12-31T17:00"), plan(say="A call today instead.", action="meeting", when="2026-12-30T17:00"))
+    agent.overviewed = agent.offered = True
+    agent.reply("tomorrow at 5 o'clock")  # "Is that for tomorrow?" may also be the question before
+    assert agent.when.day == 31 and "Wednesday 30 December at 5 PM" in agent.reply("I would prefer it now today")
+    assert agent.when.day == 30
+
+
 def test_a_time_that_was_not_accepted_does_not_sound_noted(make_agent):
     day = datetime.now(IST) + timedelta(days=30)
     agent = make_agent(plan(action="meeting", say="5 pm on that day is noted.", when=f"{day:%Y-%m-%d}T17:00"))

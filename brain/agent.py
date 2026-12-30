@@ -435,8 +435,9 @@ class Agent:
                 self.outcome = "completed"
             return self.line(action)
 
+        asked_when = re.search(r"\btime\b|\b(which|what) day\b|समय|दिन", self._last_line(), re.I) or self.offered and rules.says_today(text)
         when = self._time(plan.get("when")) if rules.names_a_time(
-            re.sub(r"\b(15|fifteen) ?(min\w*|मिनट)", "", text), asked_when=re.search(r"\btime\b|\b(which|what) day\b|समय|दिन", self._last_line(), re.I)) else None
+            re.sub(r"\b(15|fifteen) ?(min\w*|मिनट)", "", text), bool(asked_when)) else None
         if when and not self._hour_was_said(when, plan["when"], text):
             day = datetime.fromisoformat(plan["when"])
             when = None
