@@ -365,6 +365,15 @@ def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall, pra
     return {**result, "saved": saved}
 
 
+def stay_awake() -> bool:
+    """Windows: no sleep while this program runs. A laptop that nobody touches during a call went to sleep and cut it off.
+    Closing the lid still does that."""
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    return ctypes.windll.kernel32.SetThreadExecutionState(0x80000003) != 0  # until the program ends: system and screen stay on
+
+
 def stop_gently(desk: Terminal) -> None:
     """The first Ctrl+C lets the call that is running end and be saved. The second one breaks it off."""
     def handler(*_):
@@ -388,6 +397,8 @@ def main() -> int:
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     sys.stdout.reconfigure(encoding="utf-8")
 
+    if not args.chat:
+        stay_awake()
     if args.all and (args.crm or args.lead or args.chat or args.check or args.to):
         parser.error("--all goes only with --most")
     if args.watch and len(sys.argv) > 2:

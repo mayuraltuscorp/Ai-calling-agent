@@ -171,3 +171,11 @@ def test_another_crm_needs_only_other_settings(go, monkeypatch):
     server = RealCRM(THREE)
     assert go(server) == "321" and len(server.notes) == 3 and go.end == "Done: 3 of 3 called."
     assert not any("resolution_name" in change for change in server.changes)  # "Not Interested" does not exist there
+
+
+@pytest.mark.skipif(main.sys.platform != "win32", reason="only laptops with Windows")
+def test_the_computer_stays_awake_during_calls():
+    """A real call was cut off when the laptop went to sleep after 3 minutes."""
+    import ctypes
+    assert main.stay_awake()
+    assert ctypes.windll.kernel32.SetThreadExecutionState(0x80000000) & 0xFFFFFFFF == 0x80000003  # what was set before; this also ends it

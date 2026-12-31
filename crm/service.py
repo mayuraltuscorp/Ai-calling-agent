@@ -274,6 +274,7 @@ def run() -> int:
     if not_ready():
         print(f"The service cannot start: {not_ready()}")
         return 1
+    main.stay_awake()
     who = "EVERY CRM LEAD, except DND" if settings.call_all_leads else "only the numbers in LIVE_ALLOWED_NUMBERS"
     print(f"Waiting for the CRM at http://{settings.agent_host}:{settings.agent_port}. It may call {who}. Ctrl+C stops it.")
     uvicorn.run(make_app(), host=settings.agent_host, port=settings.agent_port, log_level="warning")

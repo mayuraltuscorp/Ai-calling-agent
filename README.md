@@ -166,6 +166,7 @@ After a change, try it with `python main.py --chat` and run `python -m pytest`.
 | `Nobody is waiting for a call`, or `no lead that may be called ...` | The line above it says why each lead is left out. Choose one yourself with `--crm --lead ID` |
 | `The service cannot start` | Fill in `AGENT_KEY` in `.env` |
 | `Cloudflare gave 3 temporary addresses, but none ...` | A fault at Cloudflare, not on your computer. Set a [public address](#the-public-address) |
+| The call breaks off, with `ConnectionClosedError` | The internet of this computer was cut. The program keeps a laptop awake, but do not close the lid |
 | `... does not lead to this computer` | `ngrok http 8011`, or the tunnel you use, is not running |
 | `only the weakest model is left` | The good models are used up for today. That model is not used for real leads |
 | `CRM NOT updated` | The result is safe in `calls/`. Run the command that is printed below the message |
