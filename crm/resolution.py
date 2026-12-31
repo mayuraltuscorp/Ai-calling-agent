@@ -65,7 +65,8 @@ def choose(result: dict, models: Models) -> tuple[str | None, str]:
     if result["outcome"] != "wrong_number":  # a call that broke off says nothing about the lead
         names = [name for name in names if "junk" not in name.lower()]
     agreed = result["follow_up_at"] if result["outcome"] in ("meeting", "callback", "completed") and not result.get("retry") else None
-    if not agreed:
+    busy = result["outcome"] == "callback" and result["interest"] != "hot"  # they named a time to be rung again, not for a meeting
+    if not agreed or busy:
         names = [name for name in names if name.lower() != "scheduled"]
     exact = {name.lower(): name for name in names}
     strong = models.names[:-1] or models.names  # the last model is a stopgap for live calls and judges poorly

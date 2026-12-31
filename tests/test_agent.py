@@ -963,7 +963,8 @@ def test_no_time_is_called_booked_before_there_is_one(make_agent):
     assert agent.reply("[unclear] चलिए बात करते हैं") == "आप किस दिन और किस समय उपलब्ध हैं?" and agent.outcome == "meeting"
 
 
-@pytest.mark.parametrize("text, language", [("आप मुझे एक चीज बताइए आपको मेरा number कहाँ से मिला?", 1), ("how did you get my number?", 0), ("where have you got my contact details from", 0), ("मेरा नंबर किसने दिया?", 1)])
+@pytest.mark.parametrize("text, language", [("आप मुझे एक चीज बताइए आपको मेरा number कहाँ से मिला?", 1), ("how did you get my number?", 0), ("where have you got my contact details from", 0), ("मेरा नंबर किसने दिया?", 1),
+                                            ("माझा contact कुठून मिलाला तुम्हाला?", 1), ("तुम्हाला माझा number कोणी दिला?", 1)])
 def test_where_the_number_is_from_is_never_made_up(make_agent, text, language):
     """A real call: "from our business network", which nobody had told the agent."""
     agent = make_agent()
@@ -972,7 +973,8 @@ def test_where_the_number_is_from_is_never_made_up(make_agent, text, language):
     assert not agent.fake.seen and "where we got their number" in agent.unanswered
 
 
-@pytest.mark.parametrize("text", ["what is your number?", "how many people do you have?", "how do I get the details?", "मेरा number लिख लीजिए", "my number of staff is ten"])
+@pytest.mark.parametrize("text", ["what is your number?", "how many people do you have?", "how do I get the details?", "मेरा number लिख लीजिए", "my number of staff is ten",
+                                  "माझा number लिहून घ्या", "तुम्ही कुठून बोलताय?"])
 def test_other_numbers_are_another_matter(text):
     assert not rules.asks_where_the_number_is_from(text)
 

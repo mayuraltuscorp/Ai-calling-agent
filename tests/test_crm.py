@@ -162,6 +162,15 @@ def test_scheduled_needs_an_agreed_day(monkeypatch):
     assert resolution.choose({**RESULT, "follow_up_at": None}, models("Scheduled"))[0] is None
 
 
+def test_a_busy_person_who_names_a_time_has_no_meeting(monkeypatch):
+    """A real call: "not interested", then "busy, call me tomorrow at 4:30" was set to Scheduled, as if it were a meeting."""
+    monkeypatch.setattr(settings, "crm_resolutions", "Scheduled, Call Back")
+    busy = {**RESULT, "outcome": "callback", "interest": "cold"}
+    assert resolution.choose(busy, models("Call Back"))[0] == "Call Back"
+    assert resolution.choose(busy, models("Scheduled"))[0] == "Call Back"
+    assert resolution.choose({**busy, "interest": "hot"}, models("Scheduled"))[0] == "Scheduled"
+
+
 def test_the_weak_model_never_decides():
     fake = FakeModel(429)
     assert resolution.choose({**RESULT, "outcome": "completed"}, Models(httpx.MockTransport(fake)))[0] is None

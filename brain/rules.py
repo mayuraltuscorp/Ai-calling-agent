@@ -477,8 +477,9 @@ def rather_a_call(text: str) -> bool:
 
 def asks_where_the_number_is_from(text: str) -> bool:
     return bool(re.search(r"\b(where|how)\b.{0,30}\b(get|got|have|find|found)\b.{0,20}\b(number|contact|details|data)\b|who gave you.{0,20}(number|contact|details)"
-                          r"|(number|नंबर|contact).{0,20}(कहाँ|कहां|कैसे|किसने|किधर|kaha|kaise|kisne)|(कहाँ|कहां|कैसे|किसने|किधर|kaha|kaise|kisne).{0,20}(number|नंबर|contact)", text, re.I)
-                and re.search(r"\b(my|you)\b|मेरा|मेरे|आप|mera|aap", text, re.I))
+                          r"|(number|नंबर|contact).{0,20}(कहाँ|कहां|कैसे|किसने|किधर|kaha|kaise|kisne)|(कहाँ|कहां|कैसे|किसने|किधर|kaha|kaise|kisne).{0,20}(number|नंबर|contact)"
+                          r"|(number|नंबर|contact).{0,20}(कुठून|कोठून|कोणी दि)|(कुठून|कोठून|कोणी).{0,20}(number|नंबर|contact)", text, re.I)  # Marathi
+                and re.search(r"\b(my|you)\b|मेरा|मेरे|आप|mera|aap|माझा|माझं|माझे|तुम्हाला|तुम्ही", text, re.I))
 
 
 def spelled_end(text: str) -> str:
