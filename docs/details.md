@@ -115,8 +115,10 @@ The sentences are in `LINES` in `brain/agent.py`. The words it listens for are i
 `python main.py --remind` works on the day before a PSO or BSSO and on the day itself. The dates are under `next_sessions` in `facts.yaml`.
 
 1. It lists the leads in the stage **Pre PSO** or **Pre BSSO**. Every new lead of an orientation starts in that stage, so it does not
-   say who registered: you type the numbers of those who did, or `all`.
+   say who registered. You type the numbers of those who registered or agreed to come, such as `1,3-5`. Nobody else is called.
 2. The call is short: the name, the day and the time, and "Will you be able to join?" It answers questions, and sells nothing.
+   It treats the person as registered, so it never asks them to register. "Where is it?" and "When do I get the link?" have fixed
+   answers, under `spoken_where` in `facts.yaml`. Who asks for the link is noted for a colleague.
 3. The note on the lead says "Will attend" or "Cannot attend, please offer another date". The resolution and the follow-up stay as they are.
 
 Nobody is reminded twice of the same orientation, except people who did not answer. DND leads and "Not Interested" are left out.

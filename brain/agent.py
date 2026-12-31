@@ -104,6 +104,7 @@ LINES = {
                    "बहुत बढ़िया, हमारी team आपका इंतज़ार करेगी। और कुछ जानना चाहेंगे?"),
     "remind_no": ("Thank you for telling me. The team will talk to you about another date. Anything else you'd like to know?",
                   "बताने के लिए धन्यवाद। दूसरी तारीख के लिए हमारी team आपसे बात करेगी। और कुछ जानना चाहेंगे?"),
+    "remind_link": ("If you do not have the link yet, I will ask the team to send it.", "अगर link अभी तक नहीं मिला है, तो मैं team से भेजने के लिए कह दूँगी।"),
     "opt_out": ("Understood. I have noted that we should not call you again. Thank you.",
                 "ठीक है। मैंने नोट कर लिया है कि आपको दोबारा call नहीं करना है। धन्यवाद।"),
     "wrong_number": ("Sorry for the trouble. We will not call this number again.",
@@ -340,6 +341,12 @@ class Agent:
             comes = rules.will_come(text)
             if comes is not None:
                 return {"action": "remind_yes" if comes else "remind_no", "say": ""}
+        if self.remind and self.person not in ("ask", "again", "away") and rules.asks_where(text):  # asked in every reminder, so it is not left to a model
+            hindi = self._in_hindi(text)
+            link = rules.asks_where(text) == "link"
+            said_yes = re.match(r"\W*(और |and )?(yes|yeah|yep|sure|ok|okay|हाँ|हां|जी)\b(?! but)", text.replace("[unclear]", ""), re.I) and any(ask in self._last_line() for ask in LINES["remind_ask"])
+            return {"action": "remind_yes" if said_yes else "continue", "say": "", "unanswered": "(please check that they have the joining link)" if link else "",
+                    "own": f"{KNOWLEDGE['spoken_where'][self.remind][hindi]}{' ' + LINES['remind_link'][hindi] if link else ''}"}
         # "What does it cost?" means the orientation we just presented. Asked again, they mean the program.
         price = self.overviewed and rules.asks_the_price(text) and not (rules.program_named(text) or rules.names_the_program(text)
                                                                         or self._fees(text, "spoken_orientation_fees") in self._last_line())
@@ -406,7 +413,8 @@ class Agent:
             dates=" Dates: " + ", ".join(f"{now + timedelta(days=d):%a %Y-%m-%d}" for d in range(8))
             if self.offered or rules.names_a_time(text) else "",
             lead=json.dumps({k: self.lead[k] for k in ("product", "stage", "resolution") if self.lead.get(k)}) or "nothing",
-            notes=json.dumps(self.notes, ensure_ascii=False), facts="\n".join(f"{k}: {FACTS[k]}" for k in self._useful_facts(text)))
+            notes=json.dumps(self.notes, ensure_ascii=False), facts="\n".join(
+                f"{k}: {FACTS[k].replace(' after registration', '') if self.remind else FACTS[k]}" for k in self._useful_facts(text)))
         hint += f"\n\nCURRENT STEP: {self._step(text)}"
         language = self._language(text)
         if language:
@@ -440,6 +448,8 @@ class Agent:
 
     def _useful_facts(self, text: str) -> list[str]:
         """Only what this moment needs: the free plan allows 8,000 tokens a minute for each model."""
+        if self.remind:  # nothing about the talk with a colleague, or how to join the program
+            return [name for name in FACTS if name == "company" or name.startswith((self.remind, rules.program_named(text) or self.remind)) and not name.endswith("_apply")]
         if not self.overviewed and not rules.is_question(text):
             return ["company", "ps_who", "bss_who"]
         program = rules.program_named(text) or self.program
@@ -758,11 +768,11 @@ class Agent:
         when = NEXT[self.remind]
         facts = [i for i in plan.get("facts") or [] if isinstance(i, str) and i in FACTS][:5]
         say = self._safe(rules.without_filler(rules.polish(plan["say"].strip())), "say", facts, f"{when:%d %H %I %M}")
-        say = " ".join(s for s in SENTENCES.split(without(SEND, without(BOOKED, without(TALK, say)))) if "?" not in s)
+        say = plan.get("own") or " ".join(s for s in SENTENCES.split(without(SEND, without(BOOKED, without(TALK, say)))) if "?" not in s)
         comes = {"remind_yes": "attending", "meeting": "attending", "remind_no": "not_attending", "not_interested": "not_attending"}.get(action)
         if comes and comes != self.outcome:
             self.outcome = comes
-            return self._agent_says(f"{say if rules.is_question(text) else ''} {self._line('remind_yes' if comes == 'attending' else 'remind_no')}")
+            return self._agent_says(f"{say if rules.is_question(text) or plan.get("own") else ''} {self._line('remind_yes' if comes == 'attending' else 'remind_no')}")
         if action == "callback":  # busy, and they have heard what it is about
             self.ended, self.outcome = True, "completed" if self.outcome == "incomplete" else self.outcome
             return self.line("goodbye")
@@ -778,7 +788,8 @@ class Agent:
     def _step(self, text: str) -> str:
         online = " The talk is online, on Google Meet: never offer to meet in person."
         if self.remind and not self.when and not self._is_away(text):
-            return (f"this call is only a reminder of the {PROGRAMS[self.remind][0]} on {self._spoken(NEXT[self.remind], False)}. Sell nothing, and do not ask "
+            return (f"this call is only a reminder of the {PROGRAMS[self.remind][0]} on {self._spoken(NEXT[self.remind], False)}. They have registered for it already: never "
+                    "tell them to register, apply or book. Sell nothing, and do not ask "
                     'about their business. Answer what they ask from FACTS, and leave "ask" empty. They will come: action "meeting". They cannot '
                     'come: "not_interested". They ask nothing more: "goodbye".')
         if self.when:
@@ -990,7 +1001,7 @@ class Agent:
         heard = self.transcript[-1]["text"]
         asked = rules.is_question(heard) or rules.about_our_price(heard)  # else there is nothing to confirm
         for sentence in re.split(r"(?<=[.?!\u0964])\s+", line):
-            problem = rules.unsupported(sentence, self._facts_about(sentence, facts), caller) or self._other_program(sentence) or self._not_free(sentence, facts) or self._in_person(sentence)
+            problem = rules.unsupported(sentence, self._facts_about(sentence, facts), caller) or self._other_program(sentence) or self._not_free(sentence, facts) or self._in_person(sentence) or self._joining(sentence)
             if problem:
                 dropped = dropped or "?" not in sentence and (asked or rules.about_our_price(sentence))
                 log.warning("not spoken (%s): %s", problem, sentence)
@@ -1001,6 +1012,15 @@ class Agent:
             self.unanswered.append(self.transcript[-1]["text"])
             kept.append(self._line("colleague"))
         return " ".join(kept)
+
+    def _joining(self, sentence: str) -> str | None:
+        """Google Meet is for the talk with Mitul or Rohan, not for an orientation. And who gets a reminder has registered already."""
+        if self.remind and rules.tells_to_register(sentence):
+            return "registering, in a reminder"
+        if re.search(r"google meet", sentence, re.I) and (self.remind or re.search(rules.ORIENTATION + r"|\bsession\b", sentence, re.I)
+                                                          and not re.search(r"mitul|rohan|मितुल|रोहन|15|\btalk\b|\bcall\b|बात", sentence, re.I)):
+            return "Google Meet for an orientation"
+        return None
 
     def _in_person(self, sentence: str) -> str | None:
         """The talk with Mitul or Rohan is online. Only the PS orientation can be attended in person."""
@@ -1052,7 +1072,7 @@ class Agent:
         if plan.get("interest") in ("hot", "warm", "cold"):
             self.interest = plan["interest"]
         first = self.notes.get("problem", "")
-        if isinstance(plan.get("notes"), dict):
+        if isinstance(plan.get("notes"), dict) and not self.remind:  # a reminder learns nothing about the business
             self.notes |= {k: str(v)[:300] for k, v in plan["notes"].items()
                            if k in NOTES and v and not EMPTY.match(str(v))}
             old, new = (set(re.findall(r"\w{4,}", p.lower())) for p in (first, self.notes.get("problem", "")))

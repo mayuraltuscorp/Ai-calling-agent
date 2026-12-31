@@ -89,14 +89,60 @@ def test_questions_are_answered_and_nothing_is_sold():
 
 def test_a_question_that_was_heard_badly_never_ends_the_call():
     """The first real reminder, 31 Dec 2026: the model said goodbye, twice."""
-    agent = talk(plan(action="goodbye"), plan(action="goodbye"), plan(say="The joining link comes by email after registration.", facts=["bss_orientation"]))
+    agent = talk(plan(action="goodbye"), plan(action="goodbye"), plan(say="The joining link comes by email.", facts=["bss_orientation"]))
     agent.reply("[unclear] yes"), agent.reply("हाँ")
     agent.interrupted()
     assert agent.reply("[unclear] क्या नाम है? yes") in LINES["repeat"] and not agent.ended
-    assert agent.reply("yes could you please share with the location again?") == "The joining link comes by email after registration."
+    assert agent.reply("yes could you please tell me how it reaches me?") == "The joining link comes by email."
     assert not agent.ended and agent.outcome == "attending" and not agent.unanswered
     agent.reply("no, that's all")
     assert agent.ended and agent.outcome == "attending"  # "joining link" is not the question whether they join
+
+
+def test_who_is_reminded_has_registered_already():
+    """The second real reminder, 31 Dec 2026: "You will receive the Google Meet link by email shortly after you register"."""
+    agent = talk()
+    agent.reply("yes")
+    said = agent.reply("और yes where is the location? जी")
+    assert said == f"It is online, and the joining link comes to you by email. {LINES['remind_yes'][0]}" and agent.outcome == "attending"
+    said = agent.reply("when will I get the Google Meet link?")
+    assert said == "It is online, and the joining link comes to you by email. If you do not have the link yet, I will ask the team to send it."
+    assert not agent.fake.seen and agent.result()["summary"] == "Colleague to answer: (please check that they have the joining link)."
+    agent.reply("[unclear] हाँ")
+    assert agent.ended and agent.outcome == "attending"
+
+
+def test_where_it_is_does_not_say_that_they_come():
+    agent = talk()
+    agent.reply("yes")
+    assert agent.reply("where is it?") == "It is online, and the joining link comes to you by email. Will you be able to join?" and agent.outcome == "incomplete"
+    assert agent.reply("link कब मिलेगा और कैसे मिलेगा?").startswith("यह online है")
+
+
+@pytest.mark.parametrize("wrong", ["You will get the link by email shortly after you register.", "Please register on the website first.", "It is on Google Meet.",
+                                   "Once you are registered, the team sends the link.", "The link comes after registration."])
+def test_a_model_cannot_send_them_to_the_registration(wrong):
+    agent = talk(plan(say=f"It is a live session of 3 hours. {wrong}", facts=["bss_orientation", "team"], notes={"problem": "link request", "timeline": "soon"}))
+    agent.reply("yes")
+    said = agent.reply("what happens in it?")
+    assert said.startswith("It is a live session of 3 hours.") and wrong not in said and "egist" not in said and agent.result()["notes"] == {}
+    prompt = agent.fake.seen[0]["messages"][0]["content"]
+    assert "registered for it already" in prompt
+    assert "after registration" not in prompt and "15 minute Google Meet" not in prompt and "Joining BSS is by application" not in prompt
+
+
+@pytest.mark.parametrize("text, asks", [("where is the location?", "place"), ("location क्या है", "place"), ("कहाँ पर है?", "place"), ("is it online or offline?", "place"), ("how do I join?", "link"),
+                                        ("I have not received the link", "link"), ("link भेज दीजिए", "link"), ("I have received the link", ""), ("link मिल गया है", ""),
+                                        ("where are you calling from?", ""), ("आप कहाँ से बोल रहे हैं?", ""), ("where did you get my number?", ""), ("yes I will come", "")])
+def test_whether_they_ask_where(text, asks):
+    from brain import rules
+    assert rules.asks_where(text) == asks
+
+
+def test_google_meet_is_not_claimed_for_an_orientation_in_a_sales_call():
+    agent = Agent(LEAD, Models(httpx.MockTransport(FakeModel(plan()))))
+    assert agent._joining("The orientation is a live session on Google Meet.") and not agent._joining("Mitul explains the orientation in a 15 minute Google Meet call.")
+    assert not agent._joining("The joining link comes by email after registration.")  # who has not registered yet may hear it
 
 
 @pytest.mark.parametrize("text, ends", [("what was that, okay thank you bye", True), ("क्या नाम है?", False)])
@@ -144,7 +190,7 @@ def go(monkeypatch, tmp_path):
         monkeypatch.setattr(workflow, name, value)
     monkeypatch.setattr(settings, "call_all_leads", True)
 
-    def start(server, typed="all", said="yes I will come", outcome=None):
+    def start(server, typed="1-9", said="yes I will come", outcome=None):
         rung = []
 
         async def conversation(self, phone, base_url):
@@ -170,10 +216,14 @@ def test_only_those_that_were_picked_are_reminded_and_only_the_note_is_added(go,
     assert len(server.notes) == 2 and server.notes[0].startswith(f"AI reminder call for {reminder_of('bss_')}: Will attend. [ref reminder-") and not server.changes
     crm = connect(server)
     assert crm.current("lead 1")["standing"] == "meeting" and crm.remember(crm.lead("lead 1"))["tries"] == 0  # no sales call
-    assert go(server, "all") == "2"  # the others were reminded already
+    assert go(server, "1-9") == "2"  # the others were reminded already
 
 
-@pytest.mark.parametrize("typed", ["", "yes", "no", "9", "1 and 2"])
+def test_their_numbers_can_be_a_range(go):
+    assert sorted(go(FakeCRM([registered(n) for n in (1, 2, 3, 4)]), "1, 3-4")) == ["1", "3", "4"]
+
+
+@pytest.mark.parametrize("typed", ["", "yes", "no", "9", "1 and 2", "all", "-1"])
 def test_nobody_is_reminded_without_a_clear_answer(go, typed):
     assert go(FakeCRM([registered(1), registered(2)]), typed) == ""
 
@@ -232,12 +282,14 @@ def test_one_lead_can_be_reminded_on_any_day(go, monkeypatch, capsys, typed, pro
         monkeypatch.setattr(module, "NEXT", {"bss_": later})
     server = FakeCRM([registered(1, product=product and {"name": product}, notes=[f"AI reminder call for {reminder_of('bss_')}: Will attend. [ref reminder-1]"]), registered(2)])
     go(FakeCRM([]))  # puts the stand-in for the phone call in place
-    monkeypatch.setattr("builtins.input", lambda *a: typed)
+    asked = []
+    monkeypatch.setattr("builtins.input", lambda question: (asked.append(question), typed)[1])
     monkeypatch.setattr(main, "CRM", lambda: connect(server))
     monkeypatch.setattr("sys.stdout.reconfigure", lambda **k: None, raising=False)
     monkeypatch.setattr("sys.argv", ["main.py", "--remind", "--lead", "lead 1"])
     assert main.main() == (0 if rings else 1) and len(server.notes) == rings and not server.changes
     shown = capsys.readouterr().out
+    assert not asked or f"Did this person register for the {reminder_of('bss_')}, or agree to come?" in asked[0]
     assert (f"is reminded of the {reminder_of('bss_')}" in shown) == (product or "").startswith("Business")
 
 

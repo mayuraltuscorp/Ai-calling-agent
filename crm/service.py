@@ -88,7 +88,7 @@ class Desk(workflow.Terminal):
         self.step = text.strip()
         self.remember(self.step)
 
-    async def agrees(self) -> bool:
+    async def agrees(self, reminder: str = "") -> bool:
         return True  # "agreed" came with the request
 
     async def agrees_to_all(self, leads: list[dict], left_out: dict[str, int]) -> bool:

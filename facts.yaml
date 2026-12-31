@@ -49,6 +49,11 @@ spoken_orientation_fees:
   ps_: ["The Productivity Shastra orientation costs 249 rupees.", "Productivity Shastra orientation की fee 249 रुपये है।"]
   bss_: ["The Business Scale-Up Shastra orientation is free.", "Business Scale-Up Shastra orientation free है।"]
 
+# "Where is it?" and "when do I get the link?" in a reminder call, so to people who registered already. Keep it equal to ps_orientation and bss_orientation above.
+spoken_where:
+  ps_: ["You can join live on Zoom, or in person at Goregaon East, Mumbai.", "आप Zoom पर live join कर सकते हैं, या Goregaon East, Mumbai में आ सकते हैं।"]
+  bss_: ["It is online, and the joining link comes to you by email.", "यह online है, और joining link आपको email पर आता है।"]
+
 # How we support them, told before the talk is offered to somebody who came through a reference. Keep it equal to ps_overview and bss_overview above.
 spoken_support:
   ps_: ["And if you go on after the orientation, you are not left alone: PS has guided accountability every second day.", "और अगर आप orientation के बाद आगे बढ़ते हैं, तो आप अकेले नहीं रहते: PS में हर दूसरे दिन guided accountability होती है।"]

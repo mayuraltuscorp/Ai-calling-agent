@@ -332,6 +332,22 @@ def will_come(text: str) -> bool | None:
         r"|(join|attend) कर(ूँ|ूं|ें|े)ग|ज़रूर|जरूर|पक्का", text, re.I) else None
 
 
+def asks_where(text: str) -> str:
+    """In a reminder call: "link" if they need the joining link, "place" if they ask where it is, else ""."""
+    if asks_where_the_number_is_from(text) or re.search(r"\b(calling|your office|based)\b|बोल रह|आप.{0,8}office|आपका ऑफिस|call कर रह", text, re.I):
+        return ""  # about us, not about the orientation
+    if re.search(r"\blink\b|लिंक|\bhow (do|can|will|should|to) (i |we )?(join|attend)\b|(कैसे|kaise) (join|attend)|(join|attend) (कैसे|kaise)", text, re.I):
+        has_it = re.search(r"\b(got|have|received)\b|मिल (गया|गई|चुका)", text, re.I) and not is_question(text) and not re.search(r"\bnot\b|n't|\bnever\b|नहीं", text, re.I)
+        return "" if has_it else "link"
+    return "place" if re.search(r"\bwhere\b|\b(location|venue|which place|online|offline|zoom|google meet)\b|कहाँ|कहां|किधर|लोकेशन|वेन्यू|ऑनलाइन|ऑफ़?लाइन", text, re.I) else ""
+
+
+def tells_to_register(line: str) -> bool:
+    """A line that sends somebody to the registration. In a reminder call they have registered already."""
+    return bool(re.search(r"\bregister(?!ed)|\bregistration\b|\b(once|after|when|if)\b.{0,20}\bregistered\b|\bsign(ing)? up\b|\bapply(ing)? (for|to join)\b|\bbook (a|your) (seat|spot)\b"
+                          r"|रजिस्ट(र|्रेशन)", line, re.I))
+
+
 def is_unknown_here(text: str) -> bool:
     """Nobody at this number knows the person we asked for."""
     return bool(re.search(r"\bno ?(one|body)\b.{0,12}\b(by|of|with) (this|that) name\b|\bno ?(one|body) (named|called)\b|\bno such (person|name)\b|\bthere(?:'s| is) no \w+( \w+)? (?:at|on) this number\b"

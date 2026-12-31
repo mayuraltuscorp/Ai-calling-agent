@@ -52,8 +52,9 @@ class Terminal:
         if "NOT READY" in text or text.startswith("Not called"):
             self.problem = f"{self.problem}\n{text}".strip()
 
-    async def agrees(self) -> bool:
-        return self.agreed or await self.ask("Does the owner of this phone agree to an AI call that is transcribed? Type yes: ")
+    async def agrees(self, reminder: str = "") -> bool:
+        registered = f"Did this person register for the {reminder}, or agree to come? And does" if reminder else "Does"
+        return self.agreed or await self.ask(f"{registered} the owner of this phone agree to an AI call that is transcribed? Type yes: ")
 
     async def ask(self, question: str) -> bool:
         return (await asyncio.to_thread(input, question)).strip().lower() == "yes"
@@ -68,10 +69,10 @@ class Terminal:
         self.show(leads, left_out, "resolution")
         if not leads:
             return []
-        typed = (await asyncio.to_thread(input, f"Who registered for the {reminder} and agreed to an AI call that is transcribed?\n"
-                                         "Type all, or their numbers such as 1,3. Anything else calls nobody: ")).strip().lower()
-        numbers = re.findall(r"\d+", typed) if re.fullmatch(r"[\d,\s]+", typed) else []
-        return [lead for number, lead in enumerate(leads, 1) if typed == "all" or str(number) in numbers]
+        typed = (await asyncio.to_thread(input, f"Who registered for the {reminder}, or agreed to come, and agreed to an AI call that is transcribed?\n"
+                                         "Type only their numbers, such as 1,3 or 1-5. Anything else calls nobody: ")).strip()
+        picked = [range(int(first), int(last or first) + 1) for first, last in re.findall(r"(\d+)(?:\s*-\s*(\d+))?", typed)] if re.fullmatch(r"\d+(\s*[-,\s]\s*\d+)*", typed) else []
+        return [lead for number, lead in enumerate(leads, 1) if any(number in numbers for numbers in picked)]
 
     async def agrees_to_all(self, leads: list[dict], left_out: dict[str, int]) -> bool:
         """Shows who will be called, and asks once for all of them."""
@@ -172,7 +173,7 @@ async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool,
                 if crm:
                     desk.say(f"Afterwards the CRM lead {lead['name'] or lead['id']} is updated: " + (
                         "a note." if reminder else "activity resolution, follow-up, fields and a note."))
-                if not await desk.agrees():
+                if not await desk.agrees(reminder_of(reminder) if reminder else ""):
                     return 1
                 await asyncio.gather(*(speech.speak(piece) for piece in sentences(agent.opening)))  # ready to play
                 if not opening.done():

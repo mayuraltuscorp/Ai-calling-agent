@@ -91,7 +91,8 @@ On the day before a PSO or BSSO, and on the day itself, a short call can remind 
 POST /api/remind    {"agreed": true, "user": "2f4db0ec-...", "lead_ids": ["1cc89a84-...", "077ff99e-..."]}
 ```
 
-- `lead_ids` is required, because only the CRM user knows who registered. Leads that are not in the stage `Pre PSO` or `Pre BSSO` of that
+- `lead_ids` is required: only people who registered for this orientation or agreed to come, because only the CRM user knows that.
+  The call treats them as registered. Leads that are not in the stage `Pre PSO` or `Pre BSSO` of that
   orientation are not called.
 - It runs like `POST /api/run`: watch it with `GET /api/state`, stop it with `POST /api/stop`.
 - The date comes from `facts.yaml`. On other days nobody is called, and `ended` says which date comes next.
