@@ -32,7 +32,10 @@ _STOP = re.compile(
     rf"|\b(?:mat|nahi|nahin) (?:call|phone) {_KAR}"
     r"|\b(?:call|phone)s? (?:karna |aana )?band (?:kar|kijiye|karo)"
     r"|\b(?:pareshan|disturb) (?:mat|na)\b|\bmat (?:pareshan|disturb)"
-    r"|\bnumber (?:\S+ ){0,3}(?:hata|delete|remove|nikal)", re.I)
+    r"|\bnumber (?:\S+ ){0,3}(?:hata|delete|remove|nikal)"
+    # Marathi and Gujarati, which the speech service writes in Hindi letters: "मला call करू नका", "मने फरी call ना करता".
+    r"|\b(?:call|phone|message|contact)s? (?:\S+ )?(?:करू|करु) (?:नका|नको)|\b(?:call|phone)s? नको"
+    r"|\b(?:call|phone|message) (?:na करता|(?:na|nahi) करशो|करशो (?:na|nahi))|\bnumber (?:\S+ ){0,3}काढ", re.I)
 # "Should I stop calling my customers?" is about their business, not about us.
 _ABOUT_OTHERS = re.compile(
     r"\b(?:call|calling|phone|phoning|contact|contacting|calls from|message|messaging)\s+(?:\w+\s+){0,2}"
@@ -43,9 +46,10 @@ _ABOUT_OTHERS = re.compile(
 _ABOUT_MAIL = re.compile(r"\b(?:do not|don'?t|no) (?:\w+ ){0,3}(?:calls?|messages?)(?: (?:or|and) \w+)? (?:through|on|by|via|in|to) "
                          r"(?:my |the |your )?e?[ -]?mails?\b", re.I)
 # "Don't call now, call tomorrow" is a callback.
-_NOW = re.compile(r"\b(now|today|abhi|aaj)\b", re.I)
+_NOW = re.compile(r"\b(now|today|abhi|aaj)\b|आत्ता|सध्या|हमणा|अत्यारे|आता (मला )?(call|phone)", re.I)
 _LATER = re.compile(r"call (me )?(back|later|tomorrow|next|after|on)|(later|tomorrow|next week) call"
-                    r"|(baad|kal|parso|agle)\b.{0,20}\b(call|phone|baat)|(call|phone).{0,10}\b(kal|baad|parso)\b", re.I)
+                    r"|(baad|kal|parso|agle)\b.{0,20}\b(call|phone|baat)|(call|phone).{0,10}\b(kal|baad|parso)\b"
+                    r"|(उद्या|नंतर|काले|पछी) .{0,20}(call|phone|कर)", re.I)
 _FOREVER = re.compile(r"\b(again|ever|never|dobara|phir|kabhi)\b|remove|unsubscribe", re.I)
 _WRONG = re.compile(r"\bwrong number|\bgalat number", re.I)
 
@@ -56,7 +60,7 @@ _ROMAN = {word: roman for roman, words in {
     "kijiyega": "कीजिएगा कीजियेगा", "band": "बंद", "aana": "आना", "hata": "हटा हटाओ हटाइए हटाएं", "delete": "डिलीट",
     "remove": "रिमूव", "nikal": "निकाल निकालो", "dobara": "दोबारा दुबारा", "phir": "फिर", "kabhi": "कभी",
     "abhi": "अभी", "aaj": "आज", "kal": "कल", "parso": "परसों", "baad": "बाद", "baat": "बात", "agle": "अगले",
-    "pareshan": "परेशान", "disturb": "डिस्टर्ब", "wrong": "रॉन्ग", "galat": "गलत",
+    "pareshan": "परेशान", "disturb": "डिस्टर्ब", "wrong": "रॉन्ग रॉंग राँग", "galat": "गलत चुकीचा चुकीचं खोटो",
 }.items() for word in words.split()}
 
 
@@ -514,10 +518,17 @@ _ENGLISH = set("the is i to what you my that for and are of it can do we but thi
 _ONLY_ENGLISH = set("i my we our you it and for of this that what not".split())  # not also a Hindi word, as "to" or "me" are
 
 
+# Marathi and Gujarati words that Hindi does not have. Who speaks these languages is answered in Hindi.
+_NEAR_HINDI = set("मी मला माझा माझं माझी माझे माझ्या आम्ही तुम्ही तुम्हाला तुमचा तुमचं आहे आहेत आहात नाही काय कुठून "
+                  "मने मारो मारी मारुं अमे तमे तमने तमारो तमारी छे छो छुं नथी हुं शुं".split())
+
+
 def script_language(text: str) -> str | None:
     """"en" or "hi" when the words leave no doubt, else None. One stray "हम्म" does not make a sentence Hindi."""
     words = text.lower().split()
-    hindi = sum(bool(re.search("[\u0900-\u097f]", word)) for word in words)
+    hindi = sum(bool(re.search("[\u0900-\u097f\u0a80-\u0aff]", word)) for word in words)
+    if hindi >= 2 and _NEAR_HINDI & set(re.sub(r"[,.!?\u0964]", " ", text).split()):
+        return "hi"
     if hindi <= 1 and len(_ENGLISH & set(words)) >= 2 or not hindi and len(words) >= 5 and _ONLY_ENGLISH & set(words):
         return "en"
     return "hi" if hindi >= 3 and hindi * 2 >= len(words) else None

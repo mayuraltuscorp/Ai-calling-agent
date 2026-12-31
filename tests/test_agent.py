@@ -12,9 +12,13 @@ from conftest import plan
 
 STOP = ["Don't call me again", "you people never call me again", "tell your staff do not call me", "please stop calling", "remove my number", "take me off your list", "no more calls",
         "mujhe call mat karo", "मुझे दोबारा call मत करना", "कॉल मत कीजिए", "फोन करना बंद करो", "नंबर हटा दो",
-        "अभी नहीं और मुझे दोबारा कॉल मत करना"]
+        "अभी नहीं और मुझे दोबारा कॉल मत करना",
+        "मला call करू नका", "मला पुन्हा phone करू नका", "माझा number काढून टाका",  # Marathi
+        "मने फरी call ना करता", "मने phone ना करो", "मारो number काढी नाखो"]  # Gujarati
 NOT_STOP = ["Should I stop calling my customers?", "Don't call now, call me tomorrow", "अभी call मत करो, कल call करना",
-            "yes tell me", "My staff never message on time", "How much does it cost?"]
+            "yes tell me", "My staff never message on time", "How much does it cost?",
+            "आता call करू नका, उद्या करा", "मला नंतर कधीतरी phone करा", "मला mail करू नका", "हमणा call ना करो, काले करजो", "पछी phone करजो",
+            "मेरा staff phone नहीं करता"]
 
 
 @pytest.mark.parametrize("text", STOP)
@@ -29,9 +33,10 @@ def test_other_sentences_do_not_stop_the_call(text):
     assert rules.stop_request(text) is None
 
 
-def test_wrong_number(make_agent):
+@pytest.mark.parametrize("text", ["sorry, wrong number", "चुकीचा number आहे", "खोटो number छे"])
+def test_wrong_number(make_agent, text):
     agent = make_agent()
-    agent.reply("sorry, wrong number")
+    agent.reply(text)
     assert agent.ended and agent.outcome == "wrong_number"
 
 
@@ -281,7 +286,8 @@ def test_the_offer_is_made_before_the_goodbye_but_not_after_a_refusal(make_agent
 
 @pytest.mark.parametrize("text, language", [
     ("हम्म so what is the next step?", "en"), ("yes I can do that", "en"), ("मेरी 3 कपड़ों की दुकानें हैं stock का हिसाब नहीं रहता", "hi"),
-    ("PS की fees", None), ("mujhe batao", None)])
+    ("PS की fees", None), ("mujhe batao", None),
+    ("माझं medical store आहे", "hi"), ("मला interest नाही", "hi"), ("मारो medical store छे", "hi"), ("મારો medical store છે અહીં", "hi")])
 def test_language_that_leaves_no_doubt(text, language):
     assert rules.script_language(text) == language
 
