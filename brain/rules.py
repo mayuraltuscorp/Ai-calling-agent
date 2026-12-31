@@ -472,6 +472,16 @@ def asks_where_the_number_is_from(text: str) -> bool:
                 and re.search(r"\b(my|you)\b|मेरा|मेरे|आप|mera|aap", text, re.I))
 
 
+def spelled_end(text: str) -> str:
+    """The letters that somebody spelled last: "rah" for "no, it's R A H". Empty for fewer than two."""
+    letters = ""
+    for word in reversed(_address_words(text)):
+        if len(word) > 1:
+            break
+        letters = word + letters
+    return letters if len(letters) > 1 else ""
+
+
 def looks_like_address(text: str) -> bool:
     """An attempt to give an address, perhaps not understood or not finished."""
     words = _address_words(text)

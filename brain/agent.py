@@ -276,6 +276,7 @@ class Agent:
         self.overviewed = False  # the two orientations were presented
         self.persuaded: set[str] = set()  # "pitch" and "objection": each is tried once after a no
         self.program = ""  # "ps_" or "bss_": the one the caller talked about last
+        self.chosen = ""  # the one they named themselves, not only asked about
         self.later = False  # they will say later which time suits them
         self.offered = False  # the 15 minutes with Mitul or Rohan
         self.asking: str | None = None  # "email" when we asked for the address, "confirm" when we read it back
@@ -412,6 +413,8 @@ class Agent:
     def _dates(self, text: str) -> str:
         """When the orientation is: from facts.yaml, never from a model. Then the offer, if it was not made yet."""
         program = None if re.search(r"दोनों|both", text, re.I) else rules.program_named(text) or self.program
+        if self.chosen and program != self.chosen and not rules.program_named(text):
+            program = None  # they chose one, and asked about the other in between: both, as nobody knows which they mean
         said = []
         for name in ("ps_", "bss_"):
             if program in (None, "", name):
@@ -475,7 +478,10 @@ class Agent:
             self.transcript[-1]["private"] = True
         elif not self.email and not self.draft and re.search(r"mail|मेल|@", text, re.I):
             self.draft = rules.spoken_email(text) or ""  # given before we asked: only to be confirmed later
-        self.program = rules.program_named(text, self.overviewed and not self.program) or self.program
+        named = rules.program_named(text, self.overviewed and not self.program)
+        self.program = named or self.program
+        if named and not rules.is_question(text):
+            self.chosen = named
         if rules.asks_where_the_number_is_from(text) and self.reference != "told":
             self.unanswered.append("where we got their number")
         if rules.wants_details(text):
@@ -736,20 +742,29 @@ class Agent:
                 return "email_part"
             return "email_unclear" if short or rules.looks_like_address(text) else None
         if rules.says_no(text):
-            return "email_unclear"
+            return "email_more" if rules.spelled_end(text) else "email_unclear"
         if rules.only_domain(text) == self.draft.split("@")[1]:
             return "email_same"
         return "email_right" if heard or rules.says_yes(text) else "email_unclear" if rules.looks_like_address(text) else None
 
     def _heard(self, text: str) -> str | None:
-        return rules.spoken_email(text) or (rules.spoken_email(f"{self.partial} {text}") if self.partial else None)
+        whole = rules.spoken_email(text)
+        if not self.partial:
+            return whole
+        start, spelled = rules.spelled_end(self.partial), rules.spelled_end(text.split("@")[0].split(" at ")[0])
+        if whole and not (start and spelled and start not in whole.split("@")[0]):
+            return whole
+        return rules.spoken_email(f"{self.partial} {text}")  # "R A H", and then "U L at gmail dot com"
 
     def _email_answer(self, step: str, text: str) -> str:
-        if step in ("email_part", "email_unclear", "email_heard"):
+        if step in ("email_part", "email_more", "email_unclear", "email_heard"):
             self.transcript[-1]["private"] = True
         if step == "email_part":  # "x y z" and then a pause
             self.partial = text.replace("[unclear]", " ").strip()
             return self.line("email_rest")
+        if step == "email_more":  # "no, it's R A H": the beginning of the right one
+            self.draft, self.asking, self.partial = "", "email", text
+            return self.line("email_go")
         if step == "email_go":
             return self.line("email_go")
         if step == "email_heard":

@@ -228,6 +228,36 @@ def test_a_wrong_address_is_corrected_and_never_sent_to_the_model(make_agent):
     assert agent.result()["email"] == "rohan@gmail.com"
 
 
+@pytest.mark.parametrize("rest", ["U L at the rate gmail dot com", "R A H U L at the rate gmail dot com"])
+def test_an_address_that_is_corrected_in_two_parts_is_put_together(make_agent, rest):
+    """In a real call only the second part was kept, and the caller said yes to it."""
+    agent = until_the_email(make_agent)
+    assert "R, A, H, O, O, L" in agent.reply("it's rahool at the rate gmail dot com")
+    assert agent.reply("no it's R A H") == "Go ahead, I'm listening."
+    assert "That's R, A, H, U, L, at gmail" in agent.reply(rest)
+    agent.reply("yes")
+    assert agent.result()["email"] == "rahul@gmail.com"
+    assert "R A H" not in str([turn for turn in agent.transcript if not turn.get("private")])
+
+
+def test_an_address_spelled_in_two_parts_is_put_together(make_agent):
+    agent = until_the_email(make_agent)
+    assert "after the at sign" in agent.reply("R A H")
+    assert "That's R, A, H, U, L, at gmail" in agent.reply("U L at gmail dot com")
+
+
+def test_whoever_chose_one_program_and_asks_about_the_other_hears_both_dates(make_agent, monkeypatch):
+    from brain import agent as module
+    monkeypatch.setattr(module, "NEXT", {"bss_": datetime(2027, 1, 8, 16, 30, tzinfo=IST)})
+    agent = make_agent(plan(say="Good choice."), plan(say="Good choice."))
+    agent.overviewed = agent.offered = True
+    agent.reply("I would prefer the second one")
+    assert "249" in agent.reply("and what does the productivity shastra orientation cost?")
+    said = agent.reply("and when is the next orientation?")
+    assert "BSS orientation is on Friday 8 January" in said and "next date of the PS orientation" in said
+    assert "BSS" not in agent.reply("when is the next productivity shastra orientation?")
+
+
 def test_an_address_that_is_never_understood_does_not_trap_the_caller(make_agent):
     agent = until_the_email(make_agent)
     assert "after the at sign" in agent.reply("rahul dot sharma")
