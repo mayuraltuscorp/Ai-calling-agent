@@ -91,6 +91,7 @@ If they say no, the agent tries once before the overview (`pitch`) and once afte
 | What happens | What the agent does |
 |---|---|
 | "Call me later" | Agrees a time to call back |
+| They do not answer a question | Asks once more. Then it goes on: to the orientations, or without a time for the next call |
 | They speak Marathi or Gujarati | Answers in Hindi |
 | "Don't call me", or a wrong number | Ends the call at once and never calls that number again |
 | Other people talk in the room | Leaves out words that are far quieter than the caller. It cannot tell them apart before the caller has spoken, or if they sit right next to the phone |

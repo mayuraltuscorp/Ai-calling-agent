@@ -586,6 +586,21 @@ def has_english(text: str) -> bool:
     return bool((_ENGLISH | _ENGLISH_TIME) & set(text.lower().split()))
 
 
+_TOPICS = {name: re.compile(words, re.I) for name, words in {  # written without the dots below Hindi letters
+    "challenge": r"\b(biggest|main|major|key|real)\b.{0,25}\b(challenges?|problems?|issues?|difficult\w*|struggles?|pain|concerns?|bottlenecks?)\b"
+                 r"|(सबसे बड[ीा]|मुख्य).{0,20}(challenge|problem|issue|दिक्कत|समस्या|परेशानी|चुनौती|चिंता|चैलेंज|प्रॉब्लम)"
+                 r"|(challenge|problem|दिक्कत|समस्या|परेशानी|चुनौती|चैलेंज|प्रॉब्लम)\w*.{0,15}(क्या|कौन)",
+    "business": r"\bwhat (kind|type|sort|line) of (business|company|work)|\bwhat (does|do|is) (your|the) (business|company)\b|\bwhat business\b"
+                r"|(business|company|बिजनेस|व्यवसाय|कंपनी) (क्या|किस)|(क्या|किस|कौन सा) (business|बिजनेस|व्यवसाय|काम) (है|कर)",
+    "time": r"\b(what|which) (day|time)\b|\bwhen (would|should|can|could|shall|is)\b|(कौन ?सा|किस) (दिन|समय|time)|कितने बजे|(?<!\w)कब(?!\w)"}.items()}
+
+
+def topic(question: str) -> str | None:
+    """What a question of ours is about, in whichever words: "challenge", "business" or "time"."""
+    question = unicodedata.normalize("NFC", question).replace("\u093c", "")
+    return next((name for name, words in _TOPICS.items() if "?" in question and words.search(question)), None)
+
+
 def is_question(text: str) -> bool:
     return "?" in text or bool(_ASKS & set(normalise(text).lower().split()))
 

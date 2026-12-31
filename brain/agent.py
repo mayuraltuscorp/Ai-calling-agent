@@ -152,6 +152,7 @@ LINES = {
                    "Team वहीं पर details और Google Meet का link भेज देगी, और {when} Mitul या Rohan आपसे बात करेंगे। और कुछ जानना चाहेंगे?"),
     "email_skip": ("No problem. Mitul or Rohan will call you on this number on {when}. Anything else you'd like to know?",
                    "कोई बात नहीं। {when} Mitul या Rohan आपको इसी number पर call करेंगे। और कुछ जानना चाहेंगे?"),
+    "call_later": ("No problem, we will call you later. Thank you for your time.", "कोई बात नहीं, हम बाद में call करेंगे। आपके समय के लिए धन्यवाद।"),
     "later": ("No problem. A colleague will call you to fix the time. Anything else you'd like to know?",
               "कोई बात नहीं। समय तय करने के लिए हमारे colleague आपको call करेंगे। और कुछ जानना चाहेंगे?"),
     "about": ("I am the AI assistant from Altus Corp. We help business owners save time and build systems.",
@@ -477,6 +478,26 @@ class Agent:
                 for part in re.split(r"(?<=[.?!\u0964])\s+", t["text"]) if "?" in part]
         return any(SequenceMatcher(None, question.strip().lower(), old).ratio() > 0.85 for old in said)
 
+    def _enough(self, topic: str | None, times: int = 2) -> bool:
+        """Asked that often already, in whichever words. An answer with a day or an hour is a step forward, so that question does not count."""
+        asked = [i for i, t in enumerate(self.transcript) if t["speaker"] == "agent" and topic in map(rules.topic, SENTENCES.split(t["text"]))]
+        if topic == "time":
+            def named(text: str) -> bool:
+                return rules.names_a_time(re.sub(r"\b(do|to)\b", " ", text, flags=re.I), True)  # "I do not know" is no "do" (two)
+            answers = [next((t["text"] for t in self.transcript[i:] if t["speaker"] == "caller"), "") for i in asked]
+            asked = [] if named(self.transcript[-1]["text"]) else [a for a in answers if not named(a)]
+        return topic is not None and len(asked) >= times
+
+    def _without_a_time(self, action: str, text: str) -> str:
+        """They named no time, however often we asked."""
+        self.outcome = "callback"
+        if action == "callback":
+            self.ended = True  # workflow.py sets the time for the next try
+            return self.line("call_later")
+        self.later = True
+        self.unanswered.append(f"(they named no time for the talk: please call to fix it) {text}")
+        return self.line("later")
+
     # ---- speaking ----
 
     def reply(self, text: str) -> str:
@@ -537,7 +558,7 @@ class Agent:
         if action == "dates":
             return self._dates(text)
         if action == "which_day":
-            return self.line("which_day")
+            return self._without_a_time("meeting", text) if self._enough("time", 3) else self.line("which_day")
         if action == "later":
             return self.line("later")
         if action == "goodbye" and self.asking and not rules.is_finished(text):
@@ -599,15 +620,23 @@ class Agent:
             say, ask = without(TALK, say), without(TALK, ask)
             if self.overviewed and self.interest != "cold":
                 action = "offer"  # it began to offer the talk in its own words: say it once, in ours
+        if action == "continue" and not (self.overviewed or self.offered or self.when):
+            if "?" not in say + ask:
+                missing = "business" if "business" not in self.notes else "challenge" if "problem" not in self.notes else "impact"
+                if not self._asked_before(self._line(missing)):
+                    ask = self._line(missing)
+            topic = rules.topic(f"{say} {ask}")
+            if topic != "time" and self._enough(topic):  # they do not want to say it, so the talk goes on without it
+                say, ask = " ".join(s for s in SENTENCES.split(say) if "?" not in s), ""
+                if say and rules.is_question(text):
+                    ask = "" if self._asked_before(self._line("more")) else self._line("more")
+                else:
+                    action = "overview"
         if action == "overview":
             self.overviewed = True
             say = " ".join(s for s in re.split(r"(?<=[.?!\u0964])\s+", say) if "?" not in s and not PROGRAM.search(s))
             say += "." if say and say[-1] not in ".!\u0964" else ""
             return self._agent_says(f"{say} {self._line('overview')}")
-        if action == "continue" and not (self.overviewed or self.offered or self.when) and "?" not in say + ask:
-            missing = "business" if "business" not in self.notes else "challenge" if "problem" not in self.notes else "impact"
-            if not self._asked_before(self._line(missing)):
-                ask = self._line(missing)
         if action == "offer" and (self.offered or self.when):
             action = "continue" if self.when else "meeting"
         if action in ("callback", "meeting"):
@@ -630,6 +659,11 @@ class Agent:
                     # A time that was not accepted must not sound as if it was noted.
                     say = " ".join(s for s in SENTENCES.split(say) if "?" not in s and not (plan.get("when") and rules.names_a_time(s, True)))
                     ask = asked[0] if asked and not PROGRAM.search(asked[0]) else self._line("when")
+                    if self._enough("time", 2 if action == "callback" else 3):  # who agreed to the talk gets one more try
+                        if say and rules.is_question(text):
+                            ask = ""  # their question is answered, and that is all for now
+                        else:
+                            return self._without_a_time(action, text)
         if action == "offer":
             self.offered = True
             say = " ".join(s for s in re.split(r"(?<=[.?!\u0964])\s+", say) if "?" not in s)  # one question at a time

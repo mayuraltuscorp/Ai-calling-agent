@@ -1261,3 +1261,65 @@ def test_our_software_is_named_and_its_price_is_left_to_a_colleague(make_agent):
 @pytest.mark.parametrize("text", ["which software do you mean?", "we use a CRM", "my staff does not use the software", "what are the fees?", "do you have an orientation?"])
 def test_other_words_about_software_are_no_question_about_ours(text):
     assert not rules.asks_our_software(text) and not rules.asks_the_software_price(text)
+
+
+@pytest.mark.parametrize("question, about", [
+    ("अभी business में सबसे बड़ी दिक्कत क्या आती है?", "challenge"), ("अभी उसमें आपका सबसे बड़ा challenge क्या है?", "challenge"), ("What is the main problem there?", "challenge"),
+    ("What is the biggest challenge in it for you right now?", "challenge"), ("आपका बिज़नेस क्या है?", "business"), ("What kind of business do you run?", "business"),
+    ("What does your business do?", "business"), ("आपके लिए कौन सा दिन और समय ठीक रहेगा?", "time"), ("What day and time would suit you?", "time"), ("कब call करें?", "time"),
+    ("The biggest challenge is time.", None), ("इनमें से कौन सा आपकी ज़रूरत के ज़्यादा करीब लगता है?", None), ("What does that cost you, in time or in money?", None),
+    ("Can I tell you about it in half a minute?", None), (LINES["offer"][0], None), (LINES["offer"][1], None), (LINES["overview"][0], None), (LINES["overview"][1], None)])
+def test_what_a_question_is_about(question, about):
+    assert rules.topic(question) == about
+
+
+def test_nothing_is_asked_a_third_time(make_agent):
+    """A real call: a busy shop owner was asked 4 times for the biggest problem and 3 times for a time."""
+    asks = ["अभी business में सबसे बड़ी दिक्कत क्या आती है?", "अभी उसमें आपका सबसे बड़ा challenge क्या है?", "अब बताइए, medical store में सबसे बड़ी दिक्कत क्या है?"]
+    shop = {"business": "medical store"}
+    agent = make_agent(*(plan(language="hi", say="", ask=ask, notes=shop) for ask in asks))
+    said = [agent.reply(text) for text in ("हाँ जी मैं एक medical store चलाता हूँ", "वो तो अभी पता नहीं", "लेकिन अः वो सब छोड़ो")]
+    assert said[:2] == asks[:2] and said[2] == LINES["overview"][1] and agent.overviewed
+
+    agent = make_agent(*(plan(language="hi", say="", ask=ask, notes=shop) for ask in asks[:2]), plan(language="hi", say="मैं Altus Corp से हूँ।", ask=asks[2], notes=shop),
+                       plan(language="hi", say="", ask=asks[2]))
+    said = [agent.reply(text) for text in ("हाँ जी मैं एक medical store चलाता हूँ", "वो तो अभी पता नहीं", "आप ये सब किसके लिए पूछ रहे हैं?", "हाँ ठीक है")]
+    assert said[2] == f"मैं Altus Corp से हूँ। {LINES['more'][1]}" and said[3] == LINES["overview"][1]  # their question gets its answer first
+
+
+@pytest.mark.parametrize("hindi", [0, 1])
+def test_a_busy_person_who_names_no_time_is_let_go(make_agent, hindi):
+    words = (("I am busy, call me later", "not now, later", "I can't say now, just call me sometime later"), ("मैं busy हूँ बाद में call करो", "अभी नहीं बाद में", "अभी नहीं बता सकता बाद में कभी call करो"))[hindi]
+    agent = make_agent(plan(action="callback", language=("en", "hi")[hindi], say="", ask=LINES["when"][hindi]))
+    said = [agent.reply(text) for text in words]
+    assert said[0] == said[1] == LINES["when"][hindi] and said[2] == LINES["call_later"][hindi]
+    assert agent.ended and agent.outcome == "callback" and not agent.when
+
+
+def test_a_day_without_an_hour_is_still_completed(make_agent):
+    tomorrow = datetime.now(IST).replace(hour=16, minute=0) + timedelta(days=1)
+    agent = make_agent(plan(action="callback", say=""), plan(action="callback", say=""), plan(action="callback", say="", when=f"{tomorrow:%Y-%m-%dT%H:%M}"))
+    agent.reply("I am busy, call me later"), agent.reply("not now, later")
+    assert "What time on" in agent.reply("tomorrow maybe") and not agent.ended
+    agent.reply("at 4 pm")
+    assert agent.when.hour == 16 and agent.outcome == "callback"
+
+
+def test_an_agreed_talk_without_a_time_is_left_to_a_colleague(make_agent):
+    agent = make_agent(plan(action="meeting", interest="hot", say=""))
+    agent.overviewed = agent.offered = True
+    said = [agent.reply(text) for text in ("yes that would be nice for me", "hmm I am not sure about it", "hard for me at the moment", "I really do not know")]
+    assert said[:3] == [LINES["when"][0]] * 3 and said[3] == LINES["later"][0] and not agent.ended
+    assert agent.outcome == "callback" and "please call to fix it" in agent.summary()
+    agent = make_agent(plan(action="meeting", interest="hot", say=""))
+    agent.overviewed = agent.offered = True
+    said = [agent.reply(text) for text in ("yes that would be nice for me", "ok", "okay fine", "ok")]
+    assert said == [LINES["when"][0], LINES["which_day"][0], LINES["when"][0], LINES["later"][0]]
+
+
+def test_who_names_the_time_step_by_step_is_asked_until_it_is_complete(make_agent):
+    """A real call: "in the evening", "5 o'clock", "today", "Wednesday" came one after another, and it became a meeting."""
+    agent = make_agent(plan(action="meeting", interest="hot", say=""))
+    agent.overviewed = agent.offered = True
+    words = ("yes sure we can do that", "questions to ask to you", "I would be available in the evening time", "5 o clock I would prefer it", "well let me think", "the day would be Wednesday")
+    assert all("?" in agent.reply(text) for text in words) and not agent.later and agent.outcome == "meeting"
