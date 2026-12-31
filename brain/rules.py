@@ -250,13 +250,22 @@ def about_our_price(sentence: str) -> bool:
     return bool(_PRICE.search(sentence) or re.search(r"\bpay\b", sentence, re.I))
 
 
+# The first step into both programs. PSO is the Productivity Shastra orientation, BSSO the Business Scale-Up Shastra orientation.
+ORIENTATION = r"orientation|ओरिएंटेशन|ओरियंटेशन|पीएसओ|बीएसएसओ|\b(?:pso|p s o|bsso|b s s o|bso)\b"
+
+
+def names_the_program(text: str) -> bool:
+    """The 6 weeks or 6 months that come after the orientation."""
+    return bool(re.search(r"\b(program\w*|course|cohort|batch|full fees?|6 (?:weeks?|months?)|six (?:weeks?|months?))\b|प्रोग्राम|कोर्स|हफ्ते|महीने", text, re.I))
+
+
 def asks_the_price(text: str) -> bool:
     return bool(_PRICE.search(text)) and not _TERMS.search(text) and len(text.split()) <= 14
 
 
 def asks_the_orientation_price(text: str) -> bool:
     """Not "the fee after the orientation": that is the program. "These sessions" are the orientations we just presented."""
-    return bool(re.search(r"orientation|\bsessions?\b|सेशन|ओरिएंटेशन|ओरियंटेशन", text, re.I) and len(text.split()) <= 14 and (
+    return bool(re.search(ORIENTATION + r"|\bsessions?\b|सेशन", text, re.I) and len(text.split()) <= 14 and (
         _PRICE.search(text) or re.search(r"\b(free|paid|pay|how much|kitne)\b|फ्री|मुफ्त|कितने (का|की|में)|कितना (पैसा|लगे)|पैसे", text, re.I))
         and not re.search(r"\b(after|program|i am free|i'm free)\b|के बाद", text, re.I))
 
@@ -331,7 +340,7 @@ def asks_our_areas(text: str) -> bool:
 
 
 def asks_the_orientation_date(text: str) -> bool:
-    return bool(re.search(r"orientation|ओरिएंटेशन|ओरियंटेशन", text, re.I) and re.search(r"\b(when|date|dates|kab)\b|कब|तारीख|किस दिन", text, re.I)) \
+    return bool(re.search(ORIENTATION, text, re.I) and re.search(r"\b(when|date|dates|kab)\b|कब|तारीख|किस दिन", text, re.I)) \
         and len(text.split()) <= 14
 
 
@@ -530,7 +539,7 @@ _PERSON = re.compile(r"\b(talk|speak|connect|meet|call)\b.{0,25}\b(person|someon
 
 def program_named(text: str, by_position: bool = False) -> str | None:
     """"ps_" or "bss_" if the caller names one of the programs. "The second one" counts right after the overview."""
-    first, second = r"productivity|प्रोडक्टिविटी|\b(?:ps|ph|p s)\b|पीएस|पी एस", r"scale|स्केल|\b(?:bss|b s s)\b|बीएसएस"
+    first, second = r"productivity|प्रोडक्टिविटी|\b(?:pso?|ph|p s(?: o)?)\b|पीएस|पी एस", r"scale|स्केल|\b(?:bsso?|bso|b s s(?: o)?)\b|बीएसएस"
     if by_position:
         first, second = first + r"|\bfirst\b|पहला|पहले वाला|पहली", second + r"|\bsecond\b|दूसरा|दूसरे|दूसरी|\blatter\b"
     found = [bool(re.search(pattern, unicodedata.normalize("NFC", text), re.I)) for pattern in (first, second)]

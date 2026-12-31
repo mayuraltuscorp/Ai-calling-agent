@@ -18,7 +18,8 @@ address. An email address said in the call is understood on this computer (`spok
 ## The order of a call
 
 1. The company and its challenge.
-2. The two orientations (`LINES["overview"]` in `brain/agent.py`).
+2. The two orientations, PSO and BSSO (`LINES["overview"]` in `brain/agent.py`). They are sold first. The program that follows
+   an orientation is only explained if the caller asks about it.
 3. Questions, and which of the two fits.
 4. Only if they are interested: 15 minutes with Mitul or Rohan, tomorrow or the day after.
 

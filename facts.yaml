@@ -12,6 +12,9 @@ facts:
   experience: According to the BSS website, CA Manan Vasa has 21 years of experience and has worked with more than 1500 founders in over 200 industries.
   team: Mitul and Rohan are colleagues who explain everything in detail in a 15 minute Google Meet call.
 
+  # Told by the user on 2026-12-31: the orientation is sold first, and the program only after it went well
+  first_step: The first step for both is the orientation. The Productivity Shastra orientation is called PSO, the Business Scale-Up Shastra orientation is called BSSO. The program itself (PS or BSS) comes afterwards, for those who found the orientation useful.
+
   # Business Scale-Up Shastra (BSS): for companies that need systems, team, sales or growth
   bss_overview: BSS is a 6 month closed cohort of at most 25 founders, led by CA Manan Vasa. A dedicated Implementer works with the business every alternate day until the systems are in place.
   bss_fees: The BSS fee is 2 lakh 97 thousand rupees plus GST if paid in full. Or 3 instalments of 1 lakh, 6 of 51 thousand, or 12 of 27 thousand, each plus GST.
@@ -21,7 +24,7 @@ facts:
   bss_missed_session: BSS sessions are recorded, and the Implementer covers a missed one during the week.
   bss_difference: The main difference of BSS is implementation. A consultant usually hands over a report and leaves; here an Implementer works inside the business and builds the systems with the team.
   bss_past_participant: In the BSS Cohort Conversation the founder is matched with a past participant from a similar industry and turnover range.
-  bss_orientation: The BSS orientation is a live session of 3 hours with CA Manan Vasa's team, free to attend, before applying. The founder gets the business diagnosed live and sees what the 6 months in the cohort look like. It covers strategy, decision making, sales, finance, HR, marketing, operations, production and MIS. Seats are limited, and the joining link comes by email after registration.
+  bss_orientation: The BSS orientation (BSSO) is a live session of 3 hours with CA Manan Vasa's team, free to attend, before applying. The founder gets the business diagnosed live and sees what the 6 months in the cohort look like. It covers strategy, decision making, sales, finance, HR, marketing, operations, production and MIS. Seats are limited, and the joining link comes by email after registration.
   bss_who: BSS and its orientation are for founders who are done being the bottleneck of their business, also those who tried coaching or consultants and still do most of the work themselves. BSS is meant for founders who run larger companies.
   bss_structure: BSS has 24 group cohort sessions and 72 one to one implementation meetings, with weekly peer accountability.
   bss_apply: Joining BSS is by application. The team schedules a 45 minute Cohort Conversation. There is also a free live orientation to attend first.
@@ -32,7 +35,7 @@ facts:
   ps_difference: PS is an implementation program, not a motivational seminar. Founders build their tools in live workshops and leave with documented systems and a written plan.
   ps_guarantee: PS has a recovery guarantee. Someone who implements the system and has not recovered the investment can repeat the program with guidance at no extra cost until they do.
   ps_apply: Joining PS is through the website or by booking a call. Applications are reviewed, and each cohort has at most 25 founder seats.
-  ps_orientation: The PS orientation is a 3.5 hour session hosted by CA Manan Vasa, live on Zoom or in person at Goregaon East, Mumbai. A seat costs 249 rupees. It covers the 4 habits that separate winners from the rest, the 3 priorities of every business owner who scales, the real difference between motivation, willpower and discipline, and how to get work done from the staff whatever their talent or experience. Which habits and priorities these are is told in the session.
+  ps_orientation: The PS orientation (PSO) is a 3.5 hour session hosted by CA Manan Vasa, live on Zoom or in person at Goregaon East, Mumbai. A seat costs 249 rupees. It covers the 4 habits that separate winners from the rest, the 3 priorities of every business owner who scales, the real difference between motivation, willpower and discipline, and how to get work done from the staff whatever their talent or experience. Which habits and priorities these are is told in the session.
   ps_fees: The PS fee is 35 thousand rupees plus GST.
   ps_refund: PS has no refunds. One can repeat the program at no additional cost, if one continues without a break and seats are available.
 
@@ -48,8 +51,8 @@ spoken_orientation_fees:
 
 # How we support them, told before the talk is offered to somebody who came through a reference. Keep it equal to ps_overview and bss_overview above.
 spoken_support:
-  ps_: ["And you are not left alone with it: PS has guided accountability every second day.", "और इसमें आप अकेले नहीं रहते: PS में हर दूसरे दिन guided accountability होती है।"]
-  bss_: ["In BSS, an Implementer works with your business every alternate day until the systems are in place.", "BSS में एक Implementer हर दूसरे दिन आपके business के साथ काम करता है, जब तक systems तैयार न हो जाएँ।"]
+  ps_: ["And if you go on after the orientation, you are not left alone: PS has guided accountability every second day.", "और अगर आप orientation के बाद आगे बढ़ते हैं, तो आप अकेले नहीं रहते: PS में हर दूसरे दिन guided accountability होती है।"]
+  bss_: ["And if you go on after the orientation, an Implementer works with your business every alternate day until the systems are in place.", "और अगर आप orientation के बाद आगे बढ़ते हैं, तो एक Implementer हर दूसरे दिन आपके business के साथ काम करता है, जब तक systems तैयार न हो जाएँ।"]
 
 # The answer to "which areas do you help in?", taken from company and bss_orientation above.
 spoken_areas: ["We build systems for strategy, decision making, sales, finance, HR, marketing, operations and production.",

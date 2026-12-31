@@ -1,5 +1,6 @@
 """Reasoning: what the agent does with the model's answer, and what it refuses to say."""
 import json
+import re
 from datetime import date, datetime, timedelta
 
 import httpx
@@ -254,7 +255,7 @@ def test_whoever_chose_one_program_and_asks_about_the_other_hears_both_dates(mak
     agent.reply("I would prefer the second one")
     assert "249" in agent.reply("and what does the productivity shastra orientation cost?")
     said = agent.reply("and when is the next orientation?")
-    assert "BSS orientation is on Friday 8 January" in said and "next date of the PS orientation" in said
+    assert "The next BSSO is on Friday 8 January" in said and "next date of the PSO" in said
     assert "BSS" not in agent.reply("when is the next productivity shastra orientation?")
 
 
@@ -577,7 +578,7 @@ def test_an_address_given_in_two_halves(make_agent):
 
 
 @pytest.mark.parametrize("question, program, told, not_told", [
-    ("pricing क्या है दोनों में?", "", ["35 हज़ार", "2 लाख 97 हज़ार"], []), ("हाँ तो उसका pricing आपने कितना बताया", "ps_", ["35 हज़ार"], ["97"]),
+    ("दोनों program का pricing क्या है?", "", ["35 हज़ार", "2 लाख 97 हज़ार"], []), ("हाँ तो उस program का pricing आपने कितना बताया", "ps_", ["35 हज़ार"], ["97"]),
     ("what is the fee of BSS?", "", ["2 lakh 97 thousand"], ["35"])])
 def test_the_price_needs_no_model(make_agent, question, program, told, not_told):
     agent = make_agent()
@@ -585,6 +586,31 @@ def test_the_price_needs_no_model(make_agent, question, program, told, not_told)
     answer = agent.reply(question)
     assert all(t in answer for t in told) and not any(t in answer for t in not_told)
     assert not agent.fake.seen and not agent.unanswered
+
+
+def test_the_orientation_is_sold_first_and_the_program_is_not_mentioned():
+    """Told by the user on 31 Dec 2026: the orientation is the first step, and the program is sold only after it."""
+    for line in LINES["overview"]:
+        assert "PSO" in line and "BSSO" in line and not re.search(r"program|week|month|हफ्ते|महीने|Implementer", line)
+
+
+@pytest.mark.parametrize("program, first, again", [("ps_", "costs 249 rupees", "35 thousand"), ("bss_", "orientation is free", "2 lakh 97 thousand")])
+def test_the_cost_is_that_of_the_orientation_and_then_that_of_the_program(make_agent, program, first, again):
+    agent = make_agent()
+    agent.overviewed, agent.program = True, program
+    said = agent.reply("okay and what does it cost?")
+    assert first in said and "has its own fee" in said and again not in said
+    assert again in agent.reply("and what is that fee?") and not agent.fake.seen
+
+
+@pytest.mark.parametrize("text, program", [("I would prefer the BSSO", "bss_"), ("the PSO sounds good", "ps_"), ("B S S O please", "bss_"), ("P S O", "ps_"), ("बीएसएसओ", "bss_"), ("पीएसओ", "ps_")])
+def test_the_short_names_of_the_orientations_are_understood(text, program):
+    assert rules.program_named(text) == program
+
+
+def test_price_and_date_by_the_short_name():
+    assert rules.asks_the_orientation_price("what does the BSSO cost?") and rules.asks_the_orientation_date("when is the next PSO?")
+    assert not rules.asks_the_orientation_price("what does the PS program cost?")
 
 
 def test_a_discount_is_not_answered_with_the_price():
@@ -619,7 +645,7 @@ def test_the_orientation_date_comes_from_the_facts(make_agent, monkeypatch):
     agent = make_agent()
     agent.overviewed, agent.program, agent.hindi = True, "ps_", True
     answer = agent.reply("कब है orientation?")
-    assert "PS orientation की अगली तारीख अभी मेरे पास नहीं" in answer and "15 मिनट" in answer and "BSS" not in answer
+    assert "PSO की अगली तारीख अभी मेरे पास नहीं" in answer and "15 मिनट" in answer and "BSS" not in answer
     answer = agent.reply("and when is the BSS orientation?")
     assert "8 January" in answer and "4:30" in answer and "15 minutes" not in answer and not agent.fake.seen
 

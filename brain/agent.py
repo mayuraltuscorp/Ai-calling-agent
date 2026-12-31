@@ -50,10 +50,12 @@ SPEAKING
 
 ORDER OF THE CALL (your current step is at the end)
 1. Learn what the company does, then their real challenge and what it costs them.
-2. When you know both, action "overview": the system presents the orientations of Productivity Shastra (PS) and Business Scale-Up
-   Shastra (BSS). "say" is then one sentence about their challenge, naming no program.
-3. Answer questions and say which fits: a founder who manages alone, with everything depending on them: PS; a larger company, or one that
-   needs systems, software, team, sales or growth: BSS.
+2. When you know both, action "overview": the system presents the two orientations, of Productivity Shastra (PSO) and of Business Scale-Up
+   Shastra (BSSO). "say" is then one sentence about their challenge, naming no program.
+3. The orientation is the first step, and the only thing you pitch: what happens in it and what they take away. The program (PS, BSS) comes
+   later, for those who liked the orientation: speak about it, its length or its fee only if they ask about the program itself.
+   Answer questions and say which orientation fits: a founder who manages alone, with everything depending on them: PSO; a larger company,
+   or one that needs systems, software, team, sales or growth: BSSO.
    Answer a doubt once, honestly. A clear no is "not_interested".
 4. If they show interest, action "offer": the system asks for 15 minutes with Mitul or Rohan. Never mention them yourself.
 5. When they agree, "meeting": find out the day and the time. A day without a time: "when" is null, ask the time.
@@ -107,14 +109,16 @@ LINES = {
     "business": ("What does your business do?", "आपका business क्या है?"),
     "challenge": ("What is the biggest challenge in it for you right now?", "अभी उसमें आपका सबसे बड़ा challenge क्या है?"),
     "impact": ("What does that cost you, in time or in money?", "इससे आपका कितना समय या पैसा जाता है?"),
-    "overview": ("There are two orientations that could help. The Productivity Shastra orientation is for founders when everything "
-                 "depends on them. It leads into a 6 week program, where you build your own systems in live workshops. The "
-                 "Business Scale-Up Shastra orientation is for companies that need systems, a stronger team and growth. It leads "
-                 "into a 6 month program, where an Implementer works inside your business. Which one sounds closer to what you need?",
-                 "इसके लिए हमारे दो orientations हैं। Productivity Shastra orientation उन founders के लिए है जिन पर सब कुछ depend करता है। "
-                 "उसके आगे 6 हफ्ते का program है, जिसमें आप live workshops में अपने systems खुद बनाते हैं। Business Scale-Up Shastra "
-                 "orientation उन companies के लिए है जिन्हें systems, मज़बूत team और growth चाहिए। उसके आगे 6 महीने का program है, जिसमें एक "
-                 "Implementer आपके business के अंदर काम करता है। इनमें से कौन सा आपकी ज़रूरत के ज़्यादा करीब लगता है?"),
+    # The orientation is sold first. The program comes after it, so it is not mentioned here.
+    "overview": ("There are two orientations that could help. The Productivity Shastra orientation, or PSO, is for founders when everything "
+                 "depends on them. In three and a half hours, you learn what owners who scale do differently, and how to get work done "
+                 "from your staff. The Business Scale-Up Shastra orientation, or BSSO, is for companies that need systems, a stronger team "
+                 "and growth. In 3 hours, your business is diagnosed live. Which one sounds closer to what you need?",
+                 "इसके लिए हमारे दो orientations हैं। Productivity Shastra orientation, यानी PSO, उन founders के लिए है "
+                 "जिन पर सब कुछ depend करता है। साढ़े तीन घंटे में आप सीखते हैं कि scale करने वाले owners क्या अलग करते हैं, और "
+                 "staff से काम कैसे करवाएँ। Business Scale-Up Shastra orientation, यानी BSSO, उन companies के लिए है जिन्हें systems, मज़बूत team और growth "
+                 "चाहिए। उसमें 3 घंटे में आपके business का live diagnosis होता है। इनमें से कौन सा आपकी ज़रूरत के ज़्यादा करीब लगता है?"),
+    "program_fee": ("The program that can follow has its own fee.", "उसके बाद आने वाले program की fee अलग है।"),
     "pitch": ("Fair enough. Just one thing before I let you go: if your business can't run for a week without you, that is exactly what "
               "we work on, and there is a live orientation about it. Can I tell you about it in half a minute?",
               "जैसा आप ठीक समझें। जाने से पहले बस एक बात: अगर आपका business आपके बिना एक हफ्ता भी नहीं चल सकता, तो हम ठीक इसी पर काम करते हैं, "
@@ -134,9 +138,9 @@ LINES = {
     "email_confirm": ("That's {email}. Is that correct?", "Email है {email}। क्या ये सही है?"),
     "email_again": ("I didn't get the full address. Could you spell it for me, letter by letter?",
                     "पूरा address नहीं मिल पाया। एक बार letter by letter spell कर देंगे?"),
-    "date": ("The next {program} orientation is on {when}.", "अगला {program} orientation {when} है।"),
-    "no_date": ("I do not have the next date of the {program} orientation, so the team will tell you.",
-                "{program} orientation की अगली तारीख अभी मेरे पास नहीं है, हमारी team आपको बता देगी।"),
+    "date": ("The next {program}O is on {when}.", "अगला {program}O {when} है।"),
+    "no_date": ("I do not have the next date of the {program}O, so the team will tell you.",
+                "{program}O की अगली तारीख अभी मेरे पास नहीं है, हमारी team आपको बता देगी।"),
     "email_go": ("Go ahead, I'm listening.", "जी, बोलिए।"),
     "email_rest": ("And what comes after the at sign?", "और at the rate के बाद क्या है?"),
     "email_done": ("The team will send the details and the Google Meet link there, and Mitul or Rohan will talk to you on "
@@ -169,7 +173,7 @@ SEND = re.compile(r"your e.?mail|e.?mail (?:address|id)|(?:e.?mail|ई.?मे�
                   r"|भेज (?:सक|दू|दूँ)", re.I)  # only the system asks for the address, and only the team sends
 BOOKED = re.compile(r"\bbook|बुक|\bslot|स्लॉट", re.I)  # nothing is booked by this agent
 SOFTWARE = re.compile(r"[^.!\u0964]*(software|automation|\bERP\b|सॉफ्टवेयर|सॉफ़्टवेयर)[^.!\u0964]*\?", re.I)  # we asked what they use
-PROGRAM = re.compile(r"\b(PS|BSS)\b|shastra|शास्त्र|orientation|ओरिएंटेशन", re.I)
+PROGRAM = re.compile(r"\b(PSO?|BSSO?)\b|shastra|शास्त्र|orientation|ओरिएंटेशन", re.I)
 
 
 SENTENCES = re.compile(r"(?<=[.?!\u0964])\s+")
@@ -300,13 +304,16 @@ class Agent:
                 return {"action": step, "say": ""}
         elif self.reference and self.lead.get("business") and self._last_line() in self._both("reference") and rules.says_yes(text):
             return {"action": "tools", "say": ""}  # we know their business, so we ask how they work
-        again_price = rules.asks_the_price(text) and not rules.program_named(text) and self._fees(text) in self._last_line()  # they meant the other price
+        # "What does it cost?" means the orientation we just presented. Asked again, they mean the program.
+        price = self.overviewed and rules.asks_the_price(text) and not (rules.program_named(text) or rules.names_the_program(text)
+                                                                        or self._fees(text, "spoken_orientation_fees") in self._last_line())
         if rules.asks_the_software_price(text):  # a colleague knows it; the fee of BSS would be a wrong answer
             return {"action": "continue", "say": LINES["colleague"][self._in_hindi(text)], "unanswered": text}
         if rules.asks_our_software(text):
             return {"action": "continue", "say": KNOWLEDGE["spoken_software"][self._in_hindi(text)], "facts": ["software"]}
-        if rules.asks_the_orientation_price(text) or again_price:  # one costs money and the other does not, so it is not left to a model
-            return {"action": "continue", "say": self._fees(text, "spoken_orientation_fees"), "facts": ["ps_orientation", "bss_orientation"]}
+        if rules.asks_the_orientation_price(text) or price:  # one costs money and the other does not, so it is not left to a model
+            more = " " + LINES["program_fee"][self._in_hindi(text)] if price else ""
+            return {"action": "continue", "say": self._fees(text, "spoken_orientation_fees") + more, "facts": ["ps_orientation", "bss_orientation"]}
         if rules.asks_where_the_number_is_from(text):  # a model made up a "business network"
             told = "number_from" if not self.reference else "reference_from" if self.reference == "told" else "colleague"
             return {"action": "continue", "say": self._both(told)[self._in_hindi(text)]}
@@ -422,7 +429,7 @@ class Agent:
                 line = self._line("date" if when else "no_date")
                 said.append(line.format(program=name[:-1].upper(), when=self._spoken(when) if when else ""))
                 if not when:
-                    self.unanswered.append(f"date of the next {name[:-1].upper()} orientation")
+                    self.unanswered.append(f"date of the next {name[:-1].upper()}O")
         if not (self.offered or self.when):  # who asks for the date is interested
             self.offered = True
             said.append(self._line("offer"))
@@ -683,8 +690,8 @@ class Agent:
         if self.offered:
             return "5. The 15 minutes were offered. If they agree, find out the day and the time." + online
         if self.overviewed:
-            chosen = {"ps_": " The caller means PS: answer about PS only.", "bss_": " The caller means BSS: answer about BSS only."}
-            software = "" if "ps_" in (rules.program_named(text), self.program) or "software" in self.notes else " If BSS fits them, ask once which software or automation they already use."
+            chosen = {"ps_": " The caller means Productivity Shastra: speak only of that, the PSO first.", "bss_": " The caller means Business Scale-Up Shastra: speak only of that, the BSSO first."}
+            software = "" if "ps_" in (rules.program_named(text), self.program) or "software" in self.notes else " If the BSSO fits them, ask once which software or automation they already use."
             return "3 or 4. Both orientations were presented. Do not present them again." + chosen.get(self.program, "") + software
         if self.reference == "away":
             return ('somebody else has the phone, and the person we want is not there. Only find out the day and time to call again, action "callback". '
@@ -877,7 +884,7 @@ class Agent:
 
     def _in_person(self, sentence: str) -> str | None:
         """The talk with Mitul or Rohan is online. Only the PS orientation can be attended in person."""
-        if self.offered and not re.search(r"orientation|session|goregaon|ओरि", f"{self.transcript[-1]['text']} {sentence}", re.I) and re.search(
+        if self.offered and not re.search(rules.ORIENTATION + r"|session|goregaon|ओरि", f"{self.transcript[-1]['text']} {sentence}", re.I) and re.search(
                 r"\boffline\b|\bin.person\b|face.to.face|ऑफ़?लाइन|आमने.सामने|\blike to (come|visit)\b", sentence, re.I) and not re.search(r"\bnot\b|n't|नहीं", sentence, re.I):
             return "meeting in person"
         return None
@@ -885,7 +892,7 @@ class Agent:
     def _not_free(self, sentence: str, named: list[str]) -> str | None:
         """An orientation is only called free if its own fact says so. Repeating a program is another matter."""
         about = f"{self.transcript[-1]['text']} {sentence}"
-        if re.search(r"repeat|दोबारा", sentence, re.I) or not re.search(r"orientation|session|seat|attend|ओरि", about, re.I):
+        if re.search(r"repeat|दोबारा", sentence, re.I) or not re.search(rules.ORIENTATION + r"|session|seat|attend|ओरि", about, re.I):
             return None
         for part in re.split(r"[,;]|\b(?:while|whereas|but|and)\b|जबकि|लेकिन|और", sentence):  # "BSS is free, while PS costs ..."
             if re.search(r"\bfree (?!up|time)|\bfree\b[.!]?\s*$|\bno (cost|charge|fee)|फ्री|मुफ्त", part, re.I):
