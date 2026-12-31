@@ -79,6 +79,7 @@ Open Command Prompt in this folder and run `venv\Scripts\activate` first, each t
 | Command | What it does | Does a phone ring? |
 |---|---|---|
 | `python main.py --all` | **The whole flow:** fetches the leads, calls everyone who is waiting, updates each lead | **Yes** |
+| `python main.py --watch` | Waits, and calls each lead whose "AI Call" field in the CRM is set to "Call now", see [Connect the CRM](#connect-the-crm) | **Yes**, when the field is set |
 | `python main.py --crm` | The same for the next lead only. Add `--lead ID` to choose the lead | **Yes** |
 | `python main.py` | Calls your own phone, without the CRM | **Yes** |
 | `python -m crm.service` | Waits for the CRM to start the calls, see [Connect the CRM](#connect-the-crm) | When the CRM says so |
@@ -102,6 +103,9 @@ Every call is saved in `calls/` with its transcript. That folder is private and 
 The CRM starts the agent through a small API: one request calls every waiting lead, another shows how it is going.
 One agent serves the whole team: every sales executive can have a button for their own leads, and they share the phone line.
 Everything the developer of the CRM needs is in **[docs/api.md](docs/api.md)**.
+
+**Without a button:** `python main.py --watch` starts calls from a field on the lead. Set "AI Call" to "Call now", and the phone
+rings within about 20 seconds. A CRM admin has to create that field once: [docs/api.md](docs/api.md#start-from-a-field-without-a-button).
 
 To move from the test CRM to the real one, change the `CRM_...` lines in `.env`. The code stays the same.
 

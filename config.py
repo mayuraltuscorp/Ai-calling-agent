@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     crm_base_url: str = "https://crm.altuscorp.in/api/marketplace"
     crm_service: str = ""
     crm_resolutions: str = ""  # comma separated, spelled exactly as in the CRM
+    crm_call_field: str = "ai_call"  # beginning of the name of the lead field that asks for a call, see main.py --watch
     crm_is_test: bool = False  # true only for test leads; allows --crm --chat
 
     @property

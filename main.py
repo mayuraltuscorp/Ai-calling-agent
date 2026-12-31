@@ -1,6 +1,7 @@
 """Altus voice agent.
 
     python main.py --all      call every CRM lead that is waiting, one after another, and update each lead
+    python main.py --watch    wait, and call each lead whose "AI Call" field in the CRM is set to "Call now"
     python main.py --crm      call only the next CRM lead, then update that lead
     python main.py            call your own phone; the CRM is not used
     python main.py --chat     talk to the agent by typing; no phone, no cost
@@ -29,8 +30,8 @@ from brain.agent import IST, Agent, ModelError, Models
 from phone.caller import NotCalled, PhoneCall, Plivo, block_number, blocked_numbers, public_address, server, tunnel_program, why_not
 from config import CALLS, normalise_phone, settings
 from phone.conversation import sentences
-from crm.fetch import CALL_NOW, MAX_TRIES, CRM, CRMError, moment
-from crm.update import Refused, send, unsent
+from crm.fetch import CALL_NOW, MAX_TRIES, CRM, CRMError, moment, wished
+from crm.update import Refused, send, show, unsent
 from phone.speech import Speech, SpeechError
 
 
@@ -249,6 +250,51 @@ async def call_all(crm: CRM, desk: Terminal, most: int | None = None, chosen: li
     return f"Done: {called} of {len(leads)} called."
 
 
+async def watch(crm: CRM, desk: Terminal, every: float = 15) -> str:
+    """Calls each lead that somebody sets to "Call now" in the CRM, one after another, until Ctrl+C."""
+    if not await desk.ask('Every lead that is set to "Call now" in the CRM will ring. Set it only for people who agreed to an AI call '
+                          "that is transcribed. Type yes to start: "):
+        return "Nothing was called."
+    desk.agreed, called, trouble = True, 0, ""
+    await asyncio.to_thread(send_unsent, crm)
+    print('Watching the CRM. Set "AI Call" to "Call now" on a lead. Ctrl+C stops.')
+    while not desk.stopping:
+        began = time.monotonic()
+        try:
+            wishes = await asyncio.to_thread(crm.wishes)
+            pause = max(every, 5 * (time.monotonic() - began))  # a long list is read less often
+            for lead, field in wishes:
+                if not desk.stopping:
+                    called += await grant(crm, lead, field, desk)
+            trouble = ""
+        except CRMError as error:  # tried again after the pause. Said once, not every 15 seconds
+            pause = every
+            if str(error) != trouble:
+                print(f"The CRM did not answer as it should: {(trouble := str(error))}")
+        pause += time.monotonic()
+        while not desk.stopping and time.monotonic() < pause:
+            await asyncio.sleep(min(0.5, every))
+    return f"Stopped. {called} called."
+
+
+async def grant(crm: CRM, lead: dict, field: str, desk: Terminal) -> bool:
+    """One wish for a call. The field says "Calling" before the phone rings, so one wish never rings twice. Then "Done" or "Not called"."""
+    lead = await asyncio.to_thread(lambda: crm.remember(crm.current(lead["id"])))
+    if not wished(lead, field):
+        return False  # somebody changed it while another call was running
+    desk.next(lead)
+    phone, started = normalise_phone(lead["phone"]), False
+    problem = "This lead is marked do not call." if lead["standing"] == "blocked" else "; ".join(why_not(phone))
+    if not problem:
+        await asyncio.to_thread(show, crm, lead["id"], field, "Calling")
+        started = await call(phone, crm, lead, False, desk) == 0
+        problem = "" if started else desk.problem or "The call did not start."
+    if problem:
+        print(f"Not called: {problem}")
+    await asyncio.to_thread(show, crm, lead["id"], field, "Done" if started else "Not called", problem)
+    return started
+
+
 def send_unsent(crm: CRM) -> set[str]:
     """Results of earlier calls that the CRM did not get. Returns the leads whose result it still does not take."""
     held = set()
@@ -319,6 +365,7 @@ def stop_gently(desk: Terminal) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--all", action="store_true")
+    parser.add_argument("--watch", action="store_true")
     parser.add_argument("--most", type=int, metavar="CALLS")
     parser.add_argument("--crm", action="store_true")
     parser.add_argument("--lead", metavar="ID")
@@ -331,6 +378,8 @@ def main() -> int:
 
     if args.all and (args.crm or args.lead or args.chat or args.check or args.to):
         parser.error("--all goes only with --most")
+    if args.watch and len(sys.argv) > 2:
+        parser.error("--watch goes alone")
     if args.most is not None and (not args.all or args.most < 1):
         parser.error("--most needs --all and a number from 1")
     if args.lead and not args.crm:
@@ -342,10 +391,10 @@ def main() -> int:
         print("This writes your practice talk onto a lead. Set CRM_IS_TEST=true in .env, only while you use test leads.")
         return 1
     try:
-        if args.all:
+        if args.all or args.watch:
             desk = Terminal()
             stop_gently(desk)
-            print(f"\n{asyncio.run(call_all(CRM(), desk, args.most))}")
+            print(f"\n{asyncio.run(watch(CRM(), desk) if args.watch else call_all(CRM(), desk, args.most))}")
             return 0
         if args.crm:
             crm, phones = CRM(), [normalise_phone(args.to)] if args.to else None if args.chat else may_ring()

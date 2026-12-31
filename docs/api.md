@@ -6,6 +6,7 @@ agent does the rest: it reads the leads from the CRM, calls them one after anoth
 - [Start the program](#start-the-program)
 - [Requests](#requests)
 - [A button for every sales executive](#a-button-for-every-sales-executive)
+- [Start from a field, without a button](#start-from-a-field-without-a-button)
 - [What the state looks like](#what-the-state-looks-like)
 - [Example](#example)
 - [What the CRM must offer](#what-the-crm-must-offer)
@@ -78,6 +79,25 @@ What to know:
 - **The key in `CRM_API_KEY` must read and write the leads of everyone** who gets a button. A key that is bound to one user only
   reaches that person's leads. An admin can create a key by service.
 - Without `user`, everything works for the whole list of the key, as described above.
+
+## Start from a field, without a button
+
+For testing, or until the button exists. `python main.py --watch` looks at the leads every 15 seconds and does not need the API.
+A CRM admin creates one lead field, called **AI Call**, with these four options:
+
+| Option | Who sets it | Meaning |
+|---|---|---|
+| `Call now` | A person | Call this lead. The person has agreed to an AI call that is transcribed |
+| `Calling` | The agent | The call is being prepared or is running |
+| `Done` | The agent | The call is over. Resolution, follow-up and note are on the lead |
+| `Not called` | The agent | Nobody was called. A note on the lead says why |
+
+- A lead that was called before can be called again this way. DND leads, blocked numbers, calling hours and `LIVE_ALLOWED_NUMBERS`
+  count as always.
+- If a lead stays on `Calling` although no call is running, the program was closed in the middle. Set `Call now` again.
+- The program reads the whole list of the key each time. That suits the leads of a few people. For the whole team, use the button.
+- Do not run it together with `python -m crm.service` on the same computer: both use port 8011.
+- If the field has another name, put its beginning in `CRM_CALL_FIELD` in `.env`. The default is `ai_call`.
 
 ## What the state looks like
 

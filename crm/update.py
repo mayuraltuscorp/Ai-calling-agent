@@ -52,6 +52,15 @@ def change_lead(crm: CRM, lead_id: str, change: dict) -> list[str]:
     return [key for key in change if there[key]]
 
 
+def show(crm: CRM, lead_id: str, field: str, value: str, why: str = "") -> None:
+    """Shows in the "AI Call" field how the wish for a call is going. Fails if the CRM did not take it."""
+    crm.ask("PATCH", path(lead_id), json={"custom_data": {field: value}})
+    if crm.lead(lead_id)["custom_data"].get(field) != value:
+        raise CRMError(f"the CRM did not change the field {field}")
+    if why:
+        crm.ask("POST", f"{path(lead_id)}/notes", json={"note": f"AI assistant: not called. {why}"[:MAX_NOTE]})
+
+
 def save_call(crm: CRM, result: dict, models: Models | None = None) -> list[str]:
     """Returns what was changed. Safe to repeat: the note is not added twice."""
     lead_id = result["lead_id"]

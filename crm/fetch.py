@@ -22,6 +22,7 @@ DO_NOT_CALL = "DO NOT CALL"
 CALL_MARK = "[ref call-"  # in every note this agent writes
 MAX_TRIES = 3  # calls without an answer, then the lead is left to a person
 CALL_NOW = ("fresh", "due")
+WISH = "Call now"  # what a person sets in the "AI Call" field of a lead to have it called
 LEFT_OUT = {"blocked": "do not call", "later": "follow-up is later", "handled": "handled already",
             "meeting": "has a meeting with a colleague"}
 
@@ -134,6 +135,10 @@ class CRM:
                 (fresh if standing == "fresh" else due).append(lead)
         return fresh + sorted(due, key=lambda lead: moment(lead["next_follow_up_at"])), dict(left_out)
 
+    def wishes(self) -> list[tuple[dict, str]]:
+        """Leads that somebody set to "Call now" in the CRM, each with the full name of that field."""
+        return [(lead, field) for lead in self.leads() for field in lead["custom_data"] if field.startswith(settings.crm_call_field) and wished(lead, field)]
+
     def next_lead(self, phones: list[str] | None, blocked: set[str] = frozenset()) -> dict:
         everyone, _ = self.waiting(phones, blocked)
         if not everyone:
@@ -171,6 +176,10 @@ def known(raw: dict, field: str) -> str | None:
     own = raw.get("custom_data") or {}
     values = (str(own[name] or "").strip() for name in sorted(own) if name.startswith(field))
     return next((value for value in values if not re.fullmatch(r"\W*(na|n/a|nil|none|no|not known|unknown)?\W*", value, re.I)), None)
+
+
+def wished(lead: dict, field: str) -> bool:
+    return str(lead["custom_data"].get(field)).strip().lower().startswith(WISH.lower())
 
 
 def to_lead(raw: dict) -> dict:
