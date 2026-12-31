@@ -86,6 +86,7 @@ Open Command Prompt in this folder and run `venv\Scripts\activate` first, each t
 | `python main.py --check` | Tests every service | No |
 | `python main.py --chat` | Talk to the agent by typing. The best way to try a change | No |
 | `python main.py --crm --chat` | Practises with a lead by typing. **Updates the lead**; needs `CRM_IS_TEST=true` | No |
+| `python report.py` | The figures of today's calls, ready to send. Add a date such as `2026-12-30` for another day | No |
 | `python -m crm.fetch` | Lists the newest leads. Changes nothing | No |
 | `python -m crm.update calls\<file>.json` | Sends a saved result to the CRM again. The note is never added twice | No |
 | `python -m pytest` | Runs the tests. No internet needed | No |
@@ -115,6 +116,7 @@ To move from the test CRM to the real one, change the `CRM_...` lines in `.env`.
 main.py             Start here: every command goes through this file
 facts.yaml          Everything the agent may say about the company
 config.py           Reads the settings from .env
+report.py           The figures of one day
 
 phone/              THE CALL
   caller.py           Rings the phone, and decides who may be called

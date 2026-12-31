@@ -333,7 +333,7 @@ def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall, pra
     while (file := CALLS / f"{now:%Y-%m-%d-%H%M%S}.json").exists():
         now += timedelta(seconds=1)
     result = {"call_id": f"call-{now:%Y%m%d-%H%M%S}", "called_at": now.isoformat(timespec="seconds"),
-              **({"started_by": started_by} if started_by else {}), **agent.result(), "seconds": phone_call.seconds, "timings": phone_call.timings}
+              **({"started_by": started_by} if started_by else {}), **({"practice": True} if practice else {}), **agent.result(), "seconds": phone_call.seconds, "timings": phone_call.timings}
     if crm:
         try_again(result, agent.lead, now)
         result["in_crm"] = False
