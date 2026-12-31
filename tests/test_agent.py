@@ -1062,6 +1062,11 @@ def test_a_founder_who_chose_ps_is_not_asked_about_software(make_agent):
 REFERRED = {"id": "r-1", "name": "Rahul Sharma", "introducer": "Asha Mehta", "company": "Sharma Steel", "business": "steel trading"}
 
 
+@pytest.mark.parametrize("text, wanted", [("English में बात कीजिए", "en"), ("हिंदी में बोलिए", "hi"), ("क्या आप हिंदी में बात कर सकते हैं?", "hi"), ("हिंदी में काम होता है", None)])
+def test_a_wish_for_a_language_in_hindi_letters(text, wanted):
+    assert rules.asks_for_language(text) == wanted
+
+
 def test_a_cold_call_opens_as_before(make_agent):
     for lead in (None, {"id": "x", "name": "Rahul Sharma", "company": "Sharma Steel", "business": "steel trading"}):
         assert make_agent(lead=lead).opening == LINES["opening"][0]

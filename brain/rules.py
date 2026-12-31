@@ -280,7 +280,7 @@ _HINDI, _ENGLISH_NAME = r"(?:hindi|हिंदी|हिन्दी)", r"(?:en
 def asks_for_language(text: str) -> str | None:
     """"hi" or "en" if they ask for that language, or say that they do not understand the other one."""
     def wanted(this: str, other: str) -> bool:
-        return bool(re.search(rf"\b(?:speak|talk|continue|explain|tell me)\b.{{0,15}}\b{this}|{this} (?:में|mein|me)\b.{{0,20}}(?:बात|बोल|बता|समझा|baat|bol|bata)"
+        return bool(re.search(rf"\b(?:speak|talk|continue|explain|tell me)\b.{{0,15}}\b{this}|{this} (?:में|mein|me)(?!\w).{{0,20}}(?:बात|बोल|बता|समझा|baat|bol|bata)"
                               rf"|{other}.{{0,12}}(?:नहीं|nahi)", text, re.I)
                     and not re.search(rf"(?:n't|\bnot|\bno).{{0,20}}\b{this}", text, re.I)
                     or re.search(rf"(?:n't|\bnot).{{0,12}}(?:speak|understand|know).{{0,12}}{other}", text, re.I))
