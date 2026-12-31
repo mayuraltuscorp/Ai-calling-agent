@@ -5,13 +5,13 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-import main
+import workflow
 from config import settings
 from crm import service
 from phone.caller import block_number
 from test_call import ME, FakeSpeech
 from test_crm import FakeCRM, connect, lead, models
-from test_main import Line
+from test_workflow import Line
 
 KEY = "k" * 32
 
@@ -29,10 +29,10 @@ def button(monkeypatch, tmp_path, crm):
     async def ready(*args):
         return True
     monkeypatch.setattr(settings, "agent_key", KEY)
-    monkeypatch.setattr(main, "Speech", FakeSpeech)
-    monkeypatch.setattr(main, "Plivo", Line)
-    monkeypatch.setattr(main, "check", ready)
-    monkeypatch.setattr(main, "CALLS", tmp_path / "calls")
+    monkeypatch.setattr(workflow, "Speech", FakeSpeech)
+    monkeypatch.setattr(workflow, "Plivo", Line)
+    monkeypatch.setattr(workflow, "check", ready)
+    monkeypatch.setattr(workflow, "CALLS", tmp_path / "calls")
     with TestClient(service.make_app(), headers={"Authorization": f"Bearer {KEY}"}) as client:
         client.rung, client.hold, client.said, client.saved = [], threading.Event(), "don't call me again", tmp_path / "calls"
         client.hold.set()
@@ -46,7 +46,7 @@ def button(monkeypatch, tmp_path, crm):
             while not client.hold.is_set():
                 await asyncio.sleep(0.01)
             self.done.set()
-        monkeypatch.setattr(main.PhoneCall, "run", conversation)
+        monkeypatch.setattr(workflow.PhoneCall, "run", conversation)
         yield client
 
 
@@ -141,11 +141,11 @@ def test_a_failed_check_is_explained_and_the_next_call_works(button, monkeypatch
     async def missing(speech, plivo, phone, say):
         say("Plivo      NOT READY: 401")
         return False
-    good = main.check
-    monkeypatch.setattr(main, "check", missing)
+    good = workflow.check
+    monkeypatch.setattr(workflow, "check", missing)
     button.post("/api/call", json={"lead_id": "new", "agreed": True})
     assert "Plivo" in wait_for(button, "failed")["problem"] and not button.rung
-    monkeypatch.setattr(main, "check", good)
+    monkeypatch.setattr(workflow, "check", good)
     button.post("/api/call", json={"lead_id": "new", "agreed": True})
     assert wait_for(button, "finished")["problem"] == ""
 
@@ -153,7 +153,7 @@ def test_a_failed_check_is_explained_and_the_next_call_works(button, monkeypatch
 def test_an_unexpected_error_does_not_block_the_next_call(button, monkeypatch):
     async def broken(*args):
         raise RuntimeError("secret detail")
-    monkeypatch.setattr(main, "check", broken)
+    monkeypatch.setattr(workflow, "check", broken)
     button.post("/api/call", json={"lead_id": "new", "agreed": True})
     problem = wait_for(button, "failed")["problem"]
     assert "RuntimeError" in problem and "secret detail" not in problem
@@ -302,7 +302,7 @@ def test_two_executives_take_turns_on_one_line(button, crm, two):
 
 
 def test_two_calls_never_run_at_once(button, crm, two, monkeypatch):
-    talk, now, most = main.PhoneCall.run, [], []
+    talk, now, most = workflow.PhoneCall.run, [], []
 
     async def counted(self, phone, base_url):
         now.append(phone)
@@ -311,7 +311,7 @@ def test_two_calls_never_run_at_once(button, crm, two, monkeypatch):
             await talk(self, phone, base_url)
         finally:
             now.remove(phone)
-    monkeypatch.setattr(main.PhoneCall, "run", counted)
+    monkeypatch.setattr(workflow.PhoneCall, "run", counted)
     start(button, "asha", "a1", "a2")
     start(button, "ravi", "r1", "r2")
     state_of(button, "asha", "finished"), state_of(button, "ravi", "finished")
@@ -383,13 +383,13 @@ def test_it_is_kept_who_started_the_call(button, crm, two):
 
 
 def test_a_failed_call_leaves_the_line_to_the_next_one(button, crm, two, monkeypatch):
-    talk = main.PhoneCall.run
+    talk = workflow.PhoneCall.run
 
     async def breaks(self, phone, base_url):
         if phone.endswith("11"):
             raise RuntimeError("something unexpected")
         await talk(self, phone, base_url)
-    monkeypatch.setattr(main.PhoneCall, "run", breaks)
+    monkeypatch.setattr(workflow.PhoneCall, "run", breaks)
     start(button, "asha", "a1")
     start(button, "ravi", "r1")
     assert "RuntimeError" in state_of(button, "asha", "failed")["problem"]

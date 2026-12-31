@@ -17,7 +17,7 @@ import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-import main
+import workflow
 from config import normalise_phone, settings
 from crm.fetch import CRM, CRMError
 from crm.update import OUTCOMES
@@ -47,7 +47,7 @@ class Office:
         return self.desks.get(user) or Desk(self, user)
 
 
-class Desk(main.Terminal):
+class Desk(workflow.Terminal):
     """What one CRM user runs now, or ran last: one call, or a run through leads that are waiting."""
 
     def __init__(self, office: Office, user: str):
@@ -82,7 +82,7 @@ class Desk(main.Terminal):
         finally:
             self.office.line.release()
 
-    # ---- what main.py tells the person who started it ----
+    # ---- what workflow.py tells the person who started the calls ----
 
     def say(self, text: str) -> None:
         self.step = text.strip()
@@ -150,11 +150,11 @@ class Desk(main.Terminal):
             reasons = why_not(phone)
             if reasons:
                 self.problem = "; ".join(reasons)
-            elif await main.call(phone, crm, lead, False, self) != 0:
+            elif await workflow.call(phone, crm, lead, False, self) != 0:
                 self.problem = self.problem or "The call did not start."
 
     async def _all(self, chosen: list[str] | None) -> None:
-        self.run["ended"] = await main.call_all(CRM(), self, self.run["most"], chosen)
+        self.run["ended"] = await workflow.call_all(CRM(), self, self.run["most"], chosen)
 
     def stage(self) -> str:
         if not self.task:
@@ -185,7 +185,7 @@ class Desk(main.Terminal):
 
 
 def who_is_waiting() -> dict:
-    leads, left_out = CRM().waiting(main.may_ring(), blocked_numbers())
+    leads, left_out = CRM().waiting(workflow.may_ring(), blocked_numbers())
     return {"waiting": [{"lead_id": lead["id"], "name": lead["name"], "company": lead["company"], "standing": lead["standing"],
                          "follow_up_at": lead["next_follow_up_at"]} for lead in leads], "left_out": left_out}
 
@@ -274,7 +274,7 @@ def run() -> int:
     if not_ready():
         print(f"The service cannot start: {not_ready()}")
         return 1
-    main.stay_awake()
+    workflow.stay_awake()
     who = "EVERY CRM LEAD, except DND" if settings.call_all_leads else "only the numbers in LIVE_ALLOWED_NUMBERS"
     print(f"Waiting for the CRM at http://{settings.agent_host}:{settings.agent_port}. It may call {who}. Ctrl+C stops it.")
     uvicorn.run(make_app(), host=settings.agent_host, port=settings.agent_port, log_level="warning")

@@ -243,6 +243,7 @@ def test_clear_outcomes_need_no_model(monkeypatch, outcome, name):
 def test_the_crm_flow_by_typing(monkeypatch, tmp_path, capsys):
     """Fetch, talk and update without a phone."""
     import main
+    import workflow
     from conftest import plan
     server = FakeCRM([lead("fresh one", 27)])
 
@@ -252,7 +253,7 @@ def test_the_crm_flow_by_typing(monkeypatch, tmp_path, capsys):
     typed = iter(["I am busy, bye", "yes"])
     monkeypatch.setattr("builtins.input", lambda *a: next(typed))
     monkeypatch.setattr(main, "CRM", lambda: connect(server))
-    monkeypatch.setattr(main, "CALLS", tmp_path)
+    monkeypatch.setattr(workflow, "CALLS", tmp_path)
     monkeypatch.setattr("brain.agent.Models", lambda: Models(httpx.MockTransport(model)))
     monkeypatch.setattr(settings, "crm_is_test", True)
     monkeypatch.setattr("sys.stdout.reconfigure", lambda **k: None, raising=False)
@@ -273,7 +274,7 @@ def test_a_broken_off_call_never_makes_a_junk_lead(monkeypatch):
 def test_nobody_answered_is_tried_again_three_times():
     from datetime import datetime
     from brain.agent import IST
-    from main import try_again
+    from workflow import try_again
     missed = "AI voice agent call: Not answered. Interest: cold. [ref call-3]"
     crm = connect(FakeCRM([lead("a", 1, notes=[missed, missed])]))
     assert crm.remember(crm.lead("a"))["tries"] == 2

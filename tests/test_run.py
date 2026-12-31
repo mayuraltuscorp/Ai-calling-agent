@@ -6,11 +6,12 @@ import httpx
 import pytest
 
 import main
+import workflow
 from config import settings
 from phone import caller
 from test_call import FakeSpeech
 from test_crm import FakeCRM, connect, lead, models
-from test_main import Line
+from test_workflow import Line
 
 
 def person(number, day, **changes):
@@ -27,13 +28,13 @@ def go(monkeypatch, tmp_path):
         return True
     monkeypatch.setattr(settings, "call_all_leads", True)
     monkeypatch.setattr(settings, "live_allowed_numbers", "")
-    monkeypatch.setattr(main, "Speech", FakeSpeech)
-    monkeypatch.setattr(main, "Plivo", Line)
-    monkeypatch.setattr(main, "check", ready)
-    monkeypatch.setattr(main, "CALLS", tmp_path / "calls")
+    monkeypatch.setattr(workflow, "Speech", FakeSpeech)
+    monkeypatch.setattr(workflow, "Plivo", Line)
+    monkeypatch.setattr(workflow, "check", ready)
+    monkeypatch.setattr(workflow, "CALLS", tmp_path / "calls")
 
     def start(server, typed="yes", most=None, on_call=lambda phone, desk: None):
-        rung, desk, asked = [], main.Terminal(), []
+        rung, desk, asked = [], workflow.Terminal(), []
 
         async def conversation(self, phone, base_url):
             rung.append(phone[-1])
@@ -45,9 +46,9 @@ def go(monkeypatch, tmp_path):
         def answer(prompt):
             asked.append(prompt)
             return typed
-        monkeypatch.setattr(main.PhoneCall, "run", conversation)
+        monkeypatch.setattr(workflow.PhoneCall, "run", conversation)
         monkeypatch.setattr("builtins.input", answer)
-        start.end, start.asked, start.desk = asyncio.run(main.call_all(connect(server), desk, most)), asked, desk
+        start.end, start.asked, start.desk = asyncio.run(workflow.call_all(connect(server), desk, most)), asked, desk
         return "".join(rung)
     start.calls = tmp_path / "calls"
     return start
@@ -124,7 +125,7 @@ def test_nobody_is_called_twice_because_the_crm_was_down(go):
 def test_a_lead_whose_result_the_crm_still_refuses_is_left_alone(go, monkeypatch):
     go.calls.mkdir()
     (go.calls / "x.json").write_text(json.dumps({"lead_id": "lead 3", "in_crm": False}))  # cannot be sent: it is broken
-    monkeypatch.setattr(main, "send", lambda file, crm, models=None: (_ for _ in ()).throw(main.CRMError("404")) if file.name == "x.json"
+    monkeypatch.setattr(workflow, "send", lambda file, crm, models=None: (_ for _ in ()).throw(workflow.CRMError("404")) if file.name == "x.json"
                         else ({**json.loads(file.read_text(encoding="utf-8")), "resolution": "x"}, []))
     assert go(FakeCRM(THREE)) == "21"
 
@@ -139,11 +140,11 @@ def test_the_weakest_model_is_not_used_for_real_leads(monkeypatch):
     class Voice(FakeSpeech):
         async def transcribe(self, sound):
             return "Hello"
-    monkeypatch.setattr(main, "Models", Few)
+    monkeypatch.setattr(workflow, "Models", Few)
     for real, ready in ((True, False), (False, True)):
         said = []
         monkeypatch.setattr(settings, "call_all_leads", real)
-        assert asyncio.run(main.check(Voice(), Line(), "+919000000001", said.append)) is ready
+        assert asyncio.run(workflow.check(Voice(), Line(), "+919000000001", said.append)) is ready
         assert any("weakest model" in line for line in said) is real
 
 
@@ -173,9 +174,9 @@ def test_another_crm_needs_only_other_settings(go, monkeypatch):
     assert not any("resolution_name" in change for change in server.changes)  # "Not Interested" does not exist there
 
 
-@pytest.mark.skipif(main.sys.platform != "win32", reason="only laptops with Windows")
+@pytest.mark.skipif(workflow.sys.platform != "win32", reason="only laptops with Windows")
 def test_the_computer_stays_awake_during_calls():
     """A real call was cut off when the laptop went to sleep after 3 minutes."""
     import ctypes
-    assert main.stay_awake()
+    assert workflow.stay_awake()
     assert ctypes.windll.kernel32.SetThreadExecutionState(0x80000000) & 0xFFFFFFFF == 0x80000003  # what was set before; this also ends it

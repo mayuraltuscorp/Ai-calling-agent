@@ -5,12 +5,12 @@ import json
 import httpx
 import pytest
 
-import main
+import workflow
 from config import settings
 from phone import caller
 from test_call import FakeSpeech
 from test_crm import FakeCRM, connect, lead, models
-from test_main import Line
+from test_workflow import Line
 
 FIELD = "ai_call_1a2b3c"  # the CRM adds a code to the names of its fields
 
@@ -46,13 +46,13 @@ def watch(monkeypatch, tmp_path):
         return True
     monkeypatch.setattr(settings, "call_all_leads", True)
     monkeypatch.setattr(settings, "live_allowed_numbers", "")
-    monkeypatch.setattr(main, "Speech", FakeSpeech)
-    monkeypatch.setattr(main, "Plivo", Line)
-    monkeypatch.setattr(main, "check", ready)
-    monkeypatch.setattr(main, "CALLS", tmp_path / "calls")
+    monkeypatch.setattr(workflow, "Speech", FakeSpeech)
+    monkeypatch.setattr(workflow, "Plivo", Line)
+    monkeypatch.setattr(workflow, "check", ready)
+    monkeypatch.setattr(workflow, "CALLS", tmp_path / "calls")
 
     def start(server, typed="yes", rounds=3, on_call=lambda phone, desk: None):
-        rung, desk, crm = [], main.Terminal(), connect(server)
+        rung, desk, crm = [], workflow.Terminal(), connect(server)
         look = crm.wishes
 
         def wishes():
@@ -68,9 +68,9 @@ def watch(monkeypatch, tmp_path):
             self.agent.outcome = "not_interested"
             self.agent.transcript.append({"speaker": "caller", "text": "No thank you, I do not want this."})
         start.rounds, crm.wishes = 0, wishes
-        monkeypatch.setattr(main.PhoneCall, "run", conversation)
+        monkeypatch.setattr(workflow.PhoneCall, "run", conversation)
         monkeypatch.setattr("builtins.input", lambda prompt: typed)
-        start.end = asyncio.run(main.watch(crm, desk, every=0))
+        start.end = asyncio.run(workflow.watch(crm, desk, every=0))
         return "".join(rung)
     return start
 
@@ -151,7 +151,7 @@ def test_a_call_that_cannot_start_says_so(watch, monkeypatch):
     async def not_ready(speech, plivo, phone, say):
         say("Speech     NOT READY: no credit")
         return False
-    monkeypatch.setattr(main, "check", not_ready)
+    monkeypatch.setattr(workflow, "check", not_ready)
     server = FieldCRM([person(1)])
     assert watch(server) == "" and server.shown == [("1", "Calling"), ("1", "Not called")] and "no credit" in server.notes[0]
 

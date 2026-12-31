@@ -5,7 +5,7 @@ import json
 import httpx
 import pytest
 
-import main
+import workflow
 from phone.caller import blocked_numbers
 from crm.fetch import CRM
 from test_call import ME, FakeSpeech
@@ -24,10 +24,10 @@ class Line:
 def run(monkeypatch, tmp_path):
     async def ready(*args):
         return True
-    monkeypatch.setattr(main, "Speech", FakeSpeech)
-    monkeypatch.setattr(main, "Plivo", Line)
-    monkeypatch.setattr(main, "check", ready)
-    monkeypatch.setattr(main, "CALLS", tmp_path / "calls")
+    monkeypatch.setattr(workflow, "Speech", FakeSpeech)
+    monkeypatch.setattr(workflow, "Plivo", Line)
+    monkeypatch.setattr(workflow, "check", ready)
+    monkeypatch.setattr(workflow, "CALLS", tmp_path / "calls")
     rung = []
 
     def start(typed, said, crm):
@@ -35,9 +35,9 @@ def run(monkeypatch, tmp_path):
             rung.append((phone, base_url))
             self.agent.models = models("Do Not Call")
             self.agent.reply(said)
-        monkeypatch.setattr(main.PhoneCall, "run", conversation)
+        monkeypatch.setattr(workflow.PhoneCall, "run", conversation)
         monkeypatch.setattr("builtins.input", lambda prompt: typed)
-        code = asyncio.run(main.call(ME, crm, {"id": "aa-1", "name": "Rahul"}, False))
+        code = asyncio.run(workflow.call(ME, crm, {"id": "aa-1", "name": "Rahul"}, False))
         saved = [json.loads(f.read_text(encoding="utf-8")) for f in (tmp_path / "calls").glob("*.json")]
         return code, rung, saved
     return start
