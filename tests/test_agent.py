@@ -1067,9 +1067,123 @@ def test_a_wish_for_a_language_in_hindi_letters(text, wanted):
     assert rules.asks_for_language(text) == wanted
 
 
-def test_a_cold_call_opens_as_before(make_agent):
-    for lead in (None, {"id": "x", "name": "Rahul Sharma", "company": "Sharma Steel", "business": "steel trading"}):
-        assert make_agent(lead=lead).opening == LINES["opening"][0]
+COLD = {"id": "c-1", "name": "Rahul Sharma", "company": "Sharma Steel", "business": "steel trading"}
+INTRO = LINES["intro"]
+ASKED = "Am I speaking with Rahul Sharma?"
+
+
+def test_a_lead_without_a_usable_name_hears_the_old_opening(make_agent):
+    for lead in (None, {"id": "x"}, *({"id": "x", "name": name} for name in ("", None, "-", "NA", "Unknown", "9876543210", "x"))):
+        agent = make_agent(lead=lead)
+        assert agent.opening == LINES["opening"][0] and not agent.person
+
+
+@pytest.mark.parametrize("raw, said", [("RAHUL K. SHARMA (expo)", "Rahul K Sharma"), ("CA ANIL SHAH", "CA Anil Shah"), ("Dr. Asha O'Neil", "Dr Asha O'Neil"),
+                                       ("  dev ", "dev"), ("राहुल शर्मा", "राहुल शर्मा"), ("Meena-Kumari", "Meena-Kumari"), ("asha@x.com 12", ""), ("{name}", "name")])
+def test_a_name_is_cleaned_before_it_is_spoken(raw, said):
+    assert rules.spoken_name(raw) == said
+
+
+def test_a_cold_lead_is_asked_for_by_name_and_then_hears_the_usual_opening(make_agent):
+    agent = make_agent(plan(say="", ask="What does your business do?"), lead=COLD)
+    assert agent.opening.endswith(ASKED) and "AI assistant" in agent.opening and "transcribed" in agent.opening
+    assert agent.reply("yes, speaking") == INTRO[0] and not agent.fake.seen
+    whole = f"{agent.opening.removesuffix(ASKED)}{INTRO[0]}"
+    assert whole == LINES["opening"][0]  # only the question for the name was put in between
+    assert agent.reply("yes please go on") == "What does your business do?" and agent._answers() == 1
+    sent = json.dumps(agent.fake.seen[0], ensure_ascii=False)
+    assert "Rahul" not in sent and "Am I speaking with [name]?" in sent and "referred" not in sent and "do not ask what it does" not in sent
+
+
+@pytest.mark.parametrize("text, hindi", [("yes", 0), ("[unclear] yeah sure", 0), ("hello hello yes", 0), ("speaking", 0), ("yes speaking, who is this?", 0),
+                                         ("हाँ बोलिए", 0), ("हाँ बोलिए हाँ बोलिए", 1), ("[unclear] जी बोल रहा हूँ", 1)])
+def test_the_right_person_goes_on_to_the_usual_opening(make_agent, text, hindi):
+    agent = make_agent(lead=COLD)
+    assert agent.reply(text) == INTRO[hindi] and agent.person == "right" and not agent.fake.seen
+
+
+@pytest.mark.parametrize("text, hindi", [("Yes, who is this?", 0), ("कौन बोलता है?", 1), ("hello?", 0), ("[unclear]", 0), ("yeah I forgot your name what was your name?", 0),
+                                         ("क्या आप हिंदी में बात कर सकते हैं?", 1)])
+@pytest.mark.parametrize("lead", [COLD, REFERRED])
+def test_who_did_not_answer_the_question_is_asked_once_more(make_agent, text, hindi, lead):
+    agent = make_agent(lead=lead)
+    assert agent.reply(text) == LINES["who_again"][hindi].format(name="Rahul Sharma") and agent.person == "again"
+    told = LINES["reference"][hindi].format(who="Asha Mehta") if lead is REFERRED else INTRO[hindi]
+    assert agent.reply(text if text != "[unclear]" else "yes") in (told, INTRO[hindi]) and not agent.fake.seen  # not a third time
+
+
+def test_after_a_silence_a_yes_is_not_taken_for_the_name(make_agent):
+    agent = make_agent(lead=COLD)
+    agent.line("still_there")
+    assert agent.reply("yes") == LINES["who_again"][0].format(name="Rahul Sharma") and agent.reply("yes") == INTRO[0]
+
+
+def test_a_cold_lead_who_asks_something_first_gets_an_answer(make_agent):
+    agent = make_agent(lead=COLD)
+    assert agent.reply("where did you get my number?").startswith(LINES["number_from"][0]) and agent.person == "right"
+    assert make_agent(lead=COLD).reply("what is this about?") == INTRO[0]
+
+
+@pytest.mark.parametrize("text", ["not interested", "no, I am not interested", "मुझे नहीं चाहिए", "interested नहीं हूँ"])
+def test_a_refusal_is_not_taken_for_the_wrong_person(make_agent, text):
+    agent = make_agent(plan(action="not_interested", interest="cold"), lead=COLD)
+    assert agent.reply(text) in LINES["pitch"] and agent.person == "right"
+
+
+@pytest.mark.parametrize("text", ["no, I am in a meeting", "I am not free now", "yes but I can't talk now", "no, call me later"])
+def test_a_busy_lead_is_not_taken_for_the_wrong_person(make_agent, text):
+    agent = make_agent(plan(action="callback"), lead=COLD)
+    assert agent.reply(text) == LINES["when"][0] and agent.person == "right" and agent.outcome == "callback"
+
+
+@pytest.mark.parametrize("text", ["no", "no, this is Vikram", "नहीं, वो बाहर हैं", "मैं उनका भाई बोल रहा हूँ", "he is in a meeting"])
+def test_somebody_else_is_asked_when_the_lead_can_be_reached(make_agent, text):
+    tomorrow = datetime.now(IST).replace(hour=16, minute=0) + timedelta(days=1)
+    agent = make_agent(plan(action="callback", when=f"{tomorrow:%Y-%m-%dT%H:%M}"), lead=COLD)
+    assert agent.reply(text) in [line.format(name="Rahul Sharma") for line in LINES["not_them"]]
+    agent.reply("tomorrow at 4 pm")
+    assert agent.outcome == "callback" and agent.when.hour == 16
+    assert agent.summary().startswith("Somebody else answered the phone, not this lead.") and "Rahul" not in agent.summary()
+
+
+def test_a_time_that_somebody_else_names_at_once_is_kept(make_agent):
+    tomorrow = datetime.now(IST).replace(hour=17, minute=0) + timedelta(days=1)
+    agent = make_agent(plan(action="callback", when=f"{tomorrow:%Y-%m-%dT%H:%M}"), lead=COLD)
+    agent.reply("no, he is out, call him tomorrow at 5 pm")
+    assert agent.person == "away" and agent.outcome == "callback" and agent.when.hour == 17
+    assert "somebody else has the phone" in agent.fake.seen[0]["messages"][0]["content"]
+
+
+def test_somebody_else_who_wants_to_talk_hears_the_cold_opening_but_never_the_reference(make_agent):
+    agent = make_agent(lead=COLD)
+    agent.reply("no, he is not here")
+    assert agent.reply("you can tell me, I am his partner") == INTRO[0] and agent.person == "other"
+    assert make_agent(lead=COLD).reply("No, I am the owner, tell me") == INTRO[0]
+    agent = make_agent(plan(say="We help business owners."), lead=REFERRED)
+    assert "Asha" not in agent.reply("no, he is not here") + agent.reply("you can tell me, I am his partner")
+
+
+@pytest.mark.parametrize("text", ["there is no such person here", "nobody by that name here", "I don't know him", "इस नाम का यहाँ कोई नहीं है", "wrong number"])
+def test_a_number_where_nobody_knows_the_lead_is_not_called_again(make_agent, text):
+    for before in ([], ["no"]):
+        agent = make_agent(lead=COLD)
+        for words in before:
+            agent.reply(words)
+        assert agent.reply(text) in LINES["wrong_number"] and agent.ended and agent.outcome == "wrong_number"
+
+
+def test_names_never_reach_the_ai_provider(make_agent):
+    from brain.agent import readable
+    agent = make_agent(plan(say="Thank you, [name].", ask="What does your business do?"), lead={**REFERRED, "name": "Dev", "business": None})
+    agent.interrupted()
+    assert readable(agent.transcript[0]).endswith("Am I speaking with [name]? [caller interrupted]")
+    agent.reply("yes")
+    assert agent.reply("yes, go ahead") == "What does your business do?"
+    agent.fake.answers = [plan(say="That is common, [name].", ask="What does it cost you?")]
+    assert agent.reply("we make steel parts") == "That is common, Dev. What does it cost you?"  # the model only knows the placeholder
+    seen = " ".join(readable(turn) for turn in agent.result()["transcript"])  # crm/resolution.py sends this
+    assert not re.search(r"\bDev\b|Asha", seen) and "[name]" in seen and "[a contact] gave us your reference" in seen
+    assert any("Asha Mehta" in turn["text"] for turn in agent.transcript)  # our own record keeps them
 
 
 def test_a_reference_is_told_to_the_right_person_and_the_known_business_is_not_asked(make_agent):
@@ -1131,7 +1245,7 @@ def test_a_referred_person_hears_how_we_support_them_before_the_offer(make_agent
     from brain.agent import KNOWLEDGE
     for lead, told in ((REFERRED, True), (None, False)):
         agent = make_agent(plan(action="offer", interest="hot", say=""), lead=lead)
-        agent.overviewed, agent.program, agent.reference = True, "bss_", "told" if lead else ""
+        agent.overviewed, agent.program, agent.person = True, "bss_", "right" if lead else ""
         said = agent.reply("yes, I like it")
         assert (KNOWLEDGE["spoken_support"]["bss_"][0] in said) == told and said.endswith(LINES["offer"][0])
 

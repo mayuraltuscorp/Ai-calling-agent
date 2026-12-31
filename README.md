@@ -8,13 +8,15 @@ in English or Hindi, and saves the result to the lead.
 
 ## What happens in a call
 
-1. It says that it is an AI and that the call is transcribed.
-2. It asks about the business and its biggest problem.
-3. It presents two orientations: **PSO** (Productivity Shastra orientation) and **BSSO** (Business Scale-Up Shastra
+1. It says that it is an AI and that the call is transcribed, and asks for the lead by name.
+2. When the right person is on the phone, it says who referred them, if the CRM names an ambassador or introducer.
+   If somebody else answers, it asks when the lead can be reached.
+3. It asks about the business and its biggest problem.
+4. It presents two orientations: **PSO** (Productivity Shastra orientation) and **BSSO** (Business Scale-Up Shastra
    orientation). It explains the full programs only if the person asks.
-4. If the person is interested, it agrees a time for 15 minutes with Mitul or Rohan, and takes an email address.
-5. If not, it tries once more, then says goodbye politely.
-6. It saves a note, the call status and the next follow-up to the lead in the CRM.
+5. If the person is interested, it agrees a time for 15 minutes with Mitul or Rohan, and takes an email address.
+6. If not, it tries once more, then says goodbye politely.
+7. It saves a note, the call status and the next follow-up to the lead in the CRM.
 
 It does **not** send emails or Google Meet links. The note in the CRM asks the team to do that.
 Callers who speak Marathi or Gujarati are answered in Hindi.

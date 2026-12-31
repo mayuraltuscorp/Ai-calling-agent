@@ -338,3 +338,13 @@ def test_what_the_crm_knows_about_a_reference():
     for empty in ("", "Na", "N/A", "-", None):
         assert fetch.to_lead({**LEAD, "custom_data": {"introducer_name_f9cd6d": empty}})["introducer"] is None
     assert fetch.to_lead({**LEAD, "custom_data": None})["introducer"] is None
+
+
+def test_the_referrer_can_be_in_another_field(monkeypatch):
+    def referrer(**fields):
+        return fetch.to_lead({**LEAD, "custom_data": fields})["introducer"]
+    assert referrer(referred_by_1a2b="Asha Mehta") == referrer(ambassador_name="Asha Mehta") == referrer(introducer_name_f9="", reference_name="Asha Mehta") == "Asha Mehta"
+    assert referrer(introducer_name_f9="Asha Mehta", referred_by="Somebody") == "Asha Mehta"  # the first one of the setting counts
+    assert referrer(altuscorp_ambassador={"status": "pending"}, referred_by={"id": 1}) is None  # an ambassador's own contract
+    monkeypatch.setattr(fetch.settings, "crm_referrer_fields", "partner")
+    assert referrer(partner_9="Asha Mehta") == "Asha Mehta" and referrer(introducer_name_f9="Asha Mehta") is None

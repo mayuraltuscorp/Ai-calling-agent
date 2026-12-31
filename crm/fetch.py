@@ -180,7 +180,7 @@ def path(lead_id: str) -> str:
 def known(raw: dict, field: str) -> str | None:
     """A custom field of the lead. The CRM adds a code to most names ("introducer_name_f9cd6d"), so only the beginning counts."""
     own = raw.get("custom_data") or {}
-    values = (str(own[name] or "").strip() for name in sorted(own) if name.startswith(field))
+    values = (str(own[name] or "").strip() for name in sorted(own) if name.startswith(field) and not isinstance(own[name], (dict, list)))
     return next((value for value in values if not re.fullmatch(r"\W*(na|n/a|nil|none|no|not known|unknown)?\W*", value, re.I)), None)
 
 
@@ -195,7 +195,8 @@ def to_lead(raw: dict) -> dict:
             "stage": stage.get("name") if isinstance(stage, dict) else stage,  # a list gives an object
             "resolution": raw.get("resolution"), "next_follow_up_at": raw.get("next_follow_up_at"),
             "assigned_to": raw.get("assigned_to"), "created_at": raw.get("created_at"), "custom_data": raw.get("custom_data") or {},
-            "company": known(raw, "company_name"), "business": known(raw, "nature_of_business"), "introducer": known(raw, "introducer_name")}
+            "company": known(raw, "company_name"), "business": known(raw, "nature_of_business"),
+            "introducer": next(filter(None, (known(raw, field) for field in settings.referrer_fields)), None)}
 
 
 def main() -> int:

@@ -84,8 +84,12 @@ FACTS
 LINES = {
     "opening": ("Hello, I am an AI assistant calling from Altus Corp. This call is transcribed. We help business "
                 "owners save time and build systems. Can we talk for 2 minutes?", None),
-    # The next lines are only for a lead whose introducer is in the CRM
-    "opening_reference": ("Hello, I am an AI assistant calling from Altus Corp. This call is transcribed. Am I speaking with {name}?", None),
+    # A lead with a name in the CRM is first asked for by name. "reference" and "tools" are only for a lead that somebody referred.
+    "opening_name": ("Hello, I am an AI assistant calling from Altus Corp. This call is transcribed. Am I speaking with {name}?", None),
+    "who_again": ("This is the AI assistant from Altus Corp. Am I speaking with {name}?",
+                  "मैं Altus Corp की AI assistant बोल रही हूँ। क्या मेरी बात {name} से हो रही है?"),
+    "intro": ("We help business owners save time and build systems. Can we talk for 2 minutes?",
+              "हम business owners का समय बचाने और systems बनाने में मदद करते हैं। क्या हम 2 मिनट बात कर सकते हैं?"),
     "reference": ("{who} gave us your reference. We help business owners save time and build systems. Can we talk for 2 minutes?",
                   "{who} ने हमें आपका reference दिया है। हम business owners का समय बचाने और systems बनाने में मदद करते हैं। क्या हम 2 मिनट बात कर सकते हैं?"),
     "not_them": ("Sorry about that. When would be a good time to reach {name}?", "माफ़ कीजिए। {name} से किस समय बात हो सकती है?"),
@@ -195,7 +199,12 @@ def redact(text: str) -> str:
 
 def readable(turn: dict) -> str:
     """One line of the transcript as a model provider may see it."""
-    return "[about the email address]" if turn.get("private") else redact(turn["text"])
+    if turn.get("private"):
+        return "[about the email address]"
+    text = turn["text"]
+    for name, instead in turn.get("hide", {}).items():
+        text = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", instead, text)
+    return redact(text)
 
 
 def is_plan(answer: dict) -> bool:
@@ -287,9 +296,12 @@ class Agent:
         self.email, self.draft, self.misses = "", "", 0  # confirmed; heard; times it was not understood
         self.partial = ""  # the first half of an address
         self.questions = 0  # what they asked after the overview: a sign of interest
-        # A lead that somebody referred: "ask" if it is the right person, "away" if somebody else has the phone, then "told".
-        self.reference = "ask" if self.lead.get("introducer") else ""
-        self.opening = self._agent_says(self._named("opening_reference") if self.reference else LINES["opening"][0])
+        self.name, self.referrer = rules.spoken_name(self.lead.get("name")), rules.spoken_name(self.lead.get("introducer"))
+        # Who has the phone: "ask" and "again" until we know, then "right", "away" (somebody else, call later) or "other" (somebody
+        # else who wants to talk). "" if the CRM has no name to ask for.
+        self.person = "ask" if self.name or self.referrer else ""
+        self.began = 0  # where the talk itself starts in the transcript, after the question for the name
+        self.opening = self._agent_says(self._named("opening_name") if self.person else LINES["opening"][0])
 
     # ---- thinking ----
 
@@ -298,11 +310,11 @@ class Agent:
         stop = rules.stop_request(text)
         if stop:
             return {"action": stop, "say": ""}
-        if self.reference in ("ask", "away"):
+        if self.person in ("ask", "again", "away"):
             step = self._who_is_there(text)
             if step:
                 return {"action": step, "say": ""}
-        elif self.reference and self.lead.get("business") and self._last_line() in self._both("reference") and rules.says_yes(text):
+        elif self.referrer and self.lead.get("business") and self._last_line() in self._both("reference") and rules.says_yes(text):
             return {"action": "tools", "say": ""}  # we know their business, so we ask how they work
         # "What does it cost?" means the orientation we just presented. Asked again, they mean the program.
         price = self.overviewed and rules.asks_the_price(text) and not (rules.program_named(text) or rules.names_the_program(text)
@@ -315,7 +327,7 @@ class Agent:
             more = " " + LINES["program_fee"][self._in_hindi(text)] if price else ""
             return {"action": "continue", "say": self._fees(text, "spoken_orientation_fees") + more, "facts": ["ps_orientation", "bss_orientation"]}
         if rules.asks_where_the_number_is_from(text):  # a model made up a "business network"
-            told = "number_from" if not self.reference else "reference_from" if self.reference == "told" else "colleague"
+            told = "number_from" if not self.referrer else "reference_from" if self.person == "right" else "colleague"
             return {"action": "continue", "say": self._both(told)[self._in_hindi(text)]}
         if rules.asks_our_areas(text):  # a model named the caller's own trade as ours
             hindi = self._in_hindi(text)
@@ -413,8 +425,6 @@ class Agent:
         if turn["speaker"] == "agent":
             for line in LINES["overview"]:
                 text = text.replace(line, "(presented both orientations and asked which one sounds closer)")
-            for name, instead in ((self.lead.get("introducer"), "[a contact]"), (self.lead.get("name"), "[name]")):
-                text = text.replace(name, instead) if name and self.reference else text  # names stay with us
         return text
 
     def _dates(self, text: str) -> str:
@@ -489,7 +499,7 @@ class Agent:
         self.program = named or self.program
         if named and not rules.is_question(text):
             self.chosen = named
-        if rules.asks_where_the_number_is_from(text) and self.reference != "told":
+        if rules.asks_where_the_number_is_from(text) and not (self.referrer and self.person == "right"):
             self.unanswered.append("where we got their number")
         if rules.wants_details(text):
             self.unanswered.append("(wants the details sent)")
@@ -513,14 +523,16 @@ class Agent:
         self.failures = 0
         self._remember(plan, text)
         action = plan["action"]
-        if action in ("reference", "not_them", "tools"):
-            self.reference = "away" if action == "not_them" else "told"
-            if action != "not_them" and self.lead.get("business"):
+        if action in ("intro", "reference", "tools", "other", "not_them", "who_again"):
+            self.person = {"not_them": "away", "who_again": "again", "other": "other"}.get(action, "right")
+            if action in ("intro", "other"):
+                self.began = len(self.transcript)
+            if action in ("reference", "tools") and self.lead.get("business"):
                 self.notes.setdefault("business", self.lead["business"])
-            return self._agent_says(self._named(action))
-        if self.reference == "ask":
-            self.reference = "told"  # they are busy: the time matters more now than who referred them
-        if self.reference == "away" and action in ("continue", "overview", "offer", "meeting"):
+            return self._agent_says(self._named("intro" if action == "other" else action))
+        if self.person in ("ask", "again"):  # they are busy or ask something: that matters more now than the name
+            self.person = "away" if rules.is_somebody_else(text) else "right"
+        if self.person == "away" and action in ("continue", "overview", "offer", "meeting"):
             action = "callback"  # nothing about the programs to somebody else
         if action == "dates":
             return self._dates(text)
@@ -539,7 +551,7 @@ class Agent:
         if action in ("keep", "kept"):
             self.persuaded.add("keep")
             return self._agent_says(self._email_over("keep" if action == "keep" else "noted"))
-        if action == "wrong_number" and not rules.stop_request(text) and self._last_line() not in LINES["repeat"]:
+        if action == "wrong_number" and not (rules.stop_request(text) or rules.is_unknown_here(text)) and self._last_line() not in LINES["repeat"]:
             return self.line("repeat")  # it blocks the phone for good, and the model may have judged a colleague's words
         if action in ("opt_out", "wrong_number", "not_interested", "goodbye"):
             self.ended = True
@@ -623,7 +635,7 @@ class Agent:
             say = " ".join(s for s in re.split(r"(?<=[.?!\u0964])\s+", say) if "?" not in s)  # one question at a time
             say += "." if say and say[-1] not in ".!\u0964" else ""
             say = without(BOOKED, say)
-            if self.reference:
+            if self.referrer:
                 say = f"{say} {self._fees(text, 'spoken_support')}".strip()
             ask = self._line("offer")
         elif self.asking:
@@ -646,7 +658,7 @@ class Agent:
     # ---- the order of the call: company and challenge, the two orientations, then the talk if they are interested ----
 
     def _answers(self) -> int:
-        return sum(t["speaker"] == "caller" and not rules.only_yes(t["text"]) for t in self.transcript)
+        return sum(t["speaker"] == "caller" and not rules.only_yes(t["text"]) for t in self.transcript[self.began:])
 
     def _in_order(self, action: str, text: str) -> str:
         """The model proposes the next step; this keeps the steps in order."""
@@ -693,23 +705,23 @@ class Agent:
             chosen = {"ps_": " The caller means Productivity Shastra: speak only of that, the PSO first.", "bss_": " The caller means Business Scale-Up Shastra: speak only of that, the BSSO first."}
             software = "" if "ps_" in (rules.program_named(text), self.program) or "software" in self.notes else " If the BSSO fits them, ask once which software or automation they already use."
             return "3 or 4. Both orientations were presented. Do not present them again." + chosen.get(self.program, "") + software
-        if self.reference == "away":
+        if self.person == "away" or self.person in ("ask", "again") and rules.is_somebody_else(text):
             return ('somebody else has the phone, and the person we want is not there. Only find out the day and time to call again, action "callback". '
                     "If they ask what it is about: Altus Corp helps business owners save time and build systems.")
         known = ""
-        if self.reference:
+        if self.referrer:
             known = (" A contact referred them, which the system told them." + (" Their business is in the notes: do not ask what it does." if "business" in self.notes else "")
                      + " Find out, one question at a time, which software or tools they use, how their daily work runs, and what they need most.")
         return "1 or 2. The orientations were not presented yet. Do not name them unless they ask." + known
 
-    # ---- a lead that somebody referred ----
+    # ---- the right person, and who referred them ----
 
     def _both(self, name: str) -> list[str]:
         """A line in English and in Hindi, with what the CRM knows about this lead."""
-        who, company = self.lead.get("introducer") or "", self.lead.get("company")
+        who, company = self.referrer, self.lead.get("company")
         founder = "manan" in who.lower()  # the direct reference of CA Manan Vasa
         return [(line or "").format(who=("Altus Corp को lead करने वाले CA Manan Vasa" if hindi else "CA Manan Vasa, who leads Altus Corp,") if founder else who,
-                                    name=self.lead.get("name") or ("business के owner" if hindi else "the owner of the business"),
+                                    name=self.name or ("business के owner" if hindi else "the owner of the business"),
                                     company=company or ("आपका business" if hindi else "your business"), business=self.lead.get("business"))
                 for hindi, line in enumerate(LINES[name])]
 
@@ -717,11 +729,25 @@ class Agent:
         return self._both(name)[self.hindi]
 
     def _who_is_there(self, text: str) -> str | None:
-        """They are told who referred them only when the right person is on the phone. None: the model answers."""
-        if self.reference == "ask":
-            return "not_them" if rules.is_somebody_else(text) else None if rules.is_busy(text) else "reference"
-        here = not rules.names_a_time(text) and (rules.says_yes(text) or re.match(r"\W*(hello|speaking|हेलो|हैलो)\b", text, re.I))
-        return "reference" if here else None
+        """What their answer to "am I speaking with ...?" leads to. Only the right person hears who referred them. None: the model answers."""
+        begin = "reference" if self.referrer else "intro"
+        if rules.is_unknown_here(text):
+            return "wrong_number"
+        offers = rules.offers_to_talk(text)  # "he is out, but you can tell me"
+        talks = offers and not self.referrer
+        if self.person == "away":
+            here = not rules.names_a_time(text) and (rules.says_yes(text) and not offers or re.match(r"\W*(hello|yes|speaking|हेलो|हैलो)(?!\w)", text, re.I))
+            return begin if here else "other" if talks else None
+        if rules.is_somebody_else(text):
+            return "other" if talks else None if rules.names_a_time(text) else "not_them"
+        if rules.is_busy(text) or rules.refuses(text):
+            return None
+        unclear = rules.asks_who_is_there(text) or rules.asks_for_language(text)
+        if self.person == "ask" and (unclear or self._last_line() in LINES["still_there"] and rules.only_yes(text)):
+            return "who_again"
+        if not self.referrer and rules.is_question(text) and not (unclear or rules.asks_who_calls(text)):
+            return None
+        return begin
 
     # ---- the email address: understood here, so it never goes to a model provider ----
 
@@ -854,12 +880,15 @@ class Agent:
         return LINES[name][self.hindi]
 
     def _agent_says(self, text: str, private: bool = False) -> str:
-        self.transcript.append({"speaker": "agent", "text": text.strip(), **({"private": True} if private else {})})
+        hide = {name: instead for name, instead in ((self.referrer, "[a contact]"), (self.name, "[name]")) if name and name in text}
+        self.transcript.append({"speaker": "agent", "text": text.strip(), **({"private": True} if private else {}), **({"hide": hide} if hide else {})})
         return text.strip()
 
     def _safe(self, line, kind: str, facts: list[str], spoken_time: str) -> str:
         """The model's line without any sentence that claims something the facts do not say."""
         line = re.sub(r"\s+", " ", line).strip() if isinstance(line, str) else ""
+        line = re.sub(r"^\[(name|a contact)\][.,!]\s*", "", line)  # "Thank you, [name]." without its filler
+        line = line.replace("[name]", self.name).replace("[a contact]", self.referrer)  # as the model sees them
         caller = " ".join(t["text"] for t in self.transcript if t["speaker"] == "caller")
         caller += f" {spoken_time} {LINES['opening'][0]} {LINES['offer'][0]}"  # numbers in our own lines may be repeated
         if self.offered:  # it may propose a day and an hour for the talk
@@ -972,7 +1001,8 @@ class Agent:
         return f"{day} {when.day} {when:%B} at {clock} {when:%p}"
 
     def summary(self) -> str:
-        parts = [f"{key.replace('_', ' ').capitalize()}: {value}." for key, value in self.notes.items()]
+        parts = ["Somebody else answered the phone, not this lead."] if self.person in ("away", "other") else []
+        parts += [f"{key.replace('_', ' ').capitalize()}: {value}." for key, value in self.notes.items()]
         if self.when:
             parts.append(f"Call back on {self.when:%d %b %Y at %H:%M} IST.")
         if self.unanswered:

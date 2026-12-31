@@ -294,13 +294,58 @@ def asks_who_calls(text: str) -> bool:
 
 
 def is_busy(text: str) -> bool:
-    return bool(re.search(r"\bbusy\b|\bin a meeting\b|\bdriving\b|\bcall (me )?(back|later)\b|\b(not|no) (a good )?time\b|बिज़ी|बिजी|व्यस्त|meeting में|मीटिंग में|बाद में", text, re.I))
+    return bool(re.search(r"\bbusy\b|\bin a meeting\b|\bdriving\b|\bcall (me )?(back|later)\b|\b(not|no) (a good )?time\b|\b(can't|cannot) (talk|speak)\b|\bnot free\b|बिज़ी|बिजी|व्यस्त|meeting में|मीटिंग में|बाद में", text, re.I))
+
+
+def spoken_name(raw) -> str:
+    """A name from the CRM as the agent can say it, "" if it is none: "RAHUL K. SHARMA (expo)" is "Rahul K Sharma"."""
+    name = " ".join(re.sub(r"[^\w\s'’&\u0900-\u0dff-]|_", " ", re.sub(r"\(.*?\)", " ", str(raw or ""))).split())
+    if len(re.findall(r"[^\W\d]", name)) < 2 or re.search(r"\d", name) or len(name.split()) > 6 or re.fullmatch(
+            r"(na|n a|nil|none|null|no name|not known|unknown|test|lead|customer)", name, re.I):
+        return ""
+    return " ".join(word.capitalize() if word.isupper() and len(word) > 2 else word for word in name.split())
+
+
+def asks_who_is_there(text: str) -> bool:
+    """No answer yet to "am I speaking with ...?": "hello?", "who is this?" or only noise."""
+    words = text.replace("[unclear]", " ")
+    if not re.search(r"\w", words) or re.fullmatch(r"(\W*(hello|hi|हेलो|हैलो|हलो)\W*)+", words, re.I):
+        return True
+    return len(words.split()) <= 14 and not re.search(r"\bspeaking\b|बोल रह[ाी] (हूँ|हूं)", words, re.I) and bool(
+        re.search(r"\bwho\b|\byour name\b|कौन(?! ?स[ाीे])|\bkaun\b", words, re.I))
+
+
+def refuses(text: str) -> bool:
+    """"Not interested" as the first answer: a no to the call, not to the name."""
+    return bool(re.search(r"\b(no|not|don'?t|nahi)\b.{0,20}\b(interest(ed)?|need|want|required?)\b"
+                          r"|(interest|इंटरेस्ट|चाहिए|चाहिये|ज़रूरत|जरूरत).{0,12}(नहीं|nahi)|(नहीं|nahi).{0,12}(interest|इंटरेस्ट|चाहिए|चाहिये|ज़रूरत|जरूरत)", text, re.I))
+
+
+def is_unknown_here(text: str) -> bool:
+    """Nobody at this number knows the person we asked for."""
+    return bool(re.search(r"\bno ?(one|body)\b.{0,12}\b(by|of|with) (this|that) name\b|\bno ?(one|body) (named|called)\b|\bno such (person|name)\b|\bthere(?:'s| is) no \w+( \w+)? (?:at|on) this number\b"
+                          r"|\b(don't|do not) know (him|her|this person|that person|who that is)\b|(इस|उस) नाम (का|की|के|से) .{0,12}कोई .{0,15}नहीं|(उनको|उन्हें|इनको) नहीं जानत", text, re.I))
+
+
+def offers_to_talk(text: str) -> bool:
+    """Somebody else has the phone and wants to hear it: "he is out, but you can tell me"."""
+    return bool(re.search(r"\b(you can|please) (tell|talk to|speak to|speak with|talk with) me\b|\btell me\b|\bI('m| am) (also )?(the|his|her|a) (business )?(owner|partner|director|proprietor)\b"
+                          r"|मुझे (ही )?(बता|बोल)|मुझसे (ही )?बात|मैं (ही |भी )?(owner|partner|मालिक|पार्टनर)", text, re.I))
+
+
+_THIRD_PERSON = re.compile(
+    r"\b(he|she|they)('s| is| are|'re) (not|out|away|busy|in a|travel)|\bnot (here|available|in the office)\b"
+    r"|\b(his|her|their) (wife|husband|father|mother|brother|sister|son|daughter|assistant|secretary|colleague|partner|manager)\b"
+    r"|(वो|वह|सर|मैडम|sir|madam) .{0,20}(नहीं|बाहर|busy|meeting)"
+    r"|(उनका|उनकी|उनके|इनका|इनकी) .{0,12}(बेटा|बेटी|भाई|बहन|पत्नी|पति|पापा|wife|husband|son|daughter|brother|sister|assistant|manager|partner|staff)", re.I)
 
 
 def is_somebody_else(text: str) -> bool:
-    """The answer to "am I speaking with ...?" when it is another person."""
-    return says_no(text) or bool(re.search(r"^\W*(no|nahi|नहीं)\b|\b(he|she|they)('s| is| are|'re) (not|out|away|busy|in a|travel)|\bnot (here|available|in the office)\b"
-                                           r"|\b(his|her|their) (wife|husband|brother|sister|son|daughter|assistant|secretary|colleague|manager)\b|(वो|वह|सर|मैडम|sir|madam) .{0,20}(नहीं|बाहर|busy|meeting)", text, re.I))
+    """The answer to "am I speaking with ...?" when it is another person. "No, I am busy" is not one."""
+    if is_busy(text) and not _THIRD_PERSON.search(text) or refuses(text) or re.search(
+            r"\bcall me\b|\bI('m| am) not (free|available)|\bI (can't|cannot|don't have)\b|मेरे पास .{0,12}नहीं", text, re.I):
+        return False
+    return says_no(text) or bool(re.match(r"\W*(no|nahi|नहीं)(?!\w)", text, re.I) or _THIRD_PERSON.search(text))
 
 
 def will_not_tell(text: str) -> bool:

@@ -62,10 +62,12 @@ Run `venv\Scripts\activate` first, in each new window.
 ## What it knows about the person
 
 The AI model is told the product, stage and resolution of the lead. It is never told the name, phone number or email
-address. An email address said in the call is understood on this computer (`spoken_email` in `brain/rules.py`).
+address from the CRM, nor who referred them: the names that the agent says are hidden in what the AI provider gets. An email address said in the call is understood on this computer (`spoken_email` in `brain/rules.py`).
 
 ## The order of a call
 
+0. The name of the lead (`_who_is_there` in `brain/agent.py`). An unclear answer: asked once more. Somebody else: asked when the lead can
+   be reached. Nobody there knows the name: treated as a wrong number, so the number is not called again.
 1. The company and its challenge.
 2. The two orientations, PSO and BSSO (`LINES["overview"]` in `brain/agent.py`). They are sold first. The program that follows
    an orientation is only explained if the caller asks about it.
