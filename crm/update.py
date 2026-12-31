@@ -2,14 +2,16 @@
 
     python -m crm.update calls/2026-12-28-185012.json      send a saved result again
 
-It sets the activity resolution (chosen in crm/resolution.py) and the next follow-up, and adds a note. A confirmed email
-address is filled in only if the lead has none. It never changes a name, phone, product, stage, owner or BANT status; what was learned for BANT is in the note.
+It sets the activity resolution (chosen in crm/resolution.py) and the next follow-up, fills in the fields of crm/fields.py, and
+always adds a note with everything that was learned. Older notes stay, and so does what a person entered. A confirmed email
+address is filled in only if the lead has none. It never changes a name, phone, product, stage or owner.
 """
 import json
 import sys
 from pathlib import Path
 
 from brain.agent import Models
+from crm import fields
 from crm.fetch import CRM, DO_NOT_CALL, CRMError, moment, path
 from crm.resolution import choose
 
@@ -32,6 +34,8 @@ def note_text(result: dict) -> str:
         text += f" {result['retry']}"
     if result.get("resolution"):
         text += f" Resolution {result['resolution']}: {result['resolution_reason']}"
+    if filled := [name for name in result.get("filled") or [] if name[0].isupper()]:
+        text += f" Filled in: {', '.join(filled)}."
     mark = f"[ref {result['call_id']}]"
     return f"{text[:MAX_NOTE - len(mark) - 1]} {mark}"
 
@@ -67,12 +71,12 @@ def save_call(crm: CRM, result: dict, models: Models | None = None) -> list[str]
     lead_id = result["lead_id"]
     if not result.get("resolution"):
         result["resolution"], result["resolution_reason"] = choose(result, models or Models())
-    change, done, refused = {}, [], []
+    lead, change, done, refused = crm.lead(lead_id), {}, [], []
     if result["follow_up_at"]:
         change["follow_up_at"] = result["follow_up_at"]
     if result["resolution"]:
         change["resolution_name"] = result["resolution"]
-    if result.get("email_confirmed") and not crm.lead(lead_id)["email"]:
+    if result.get("email_confirmed") and not lead["email"]:
         change["email"] = result["email"]
     try:
         if change:
@@ -92,7 +96,10 @@ def save_call(crm: CRM, result: dict, models: Models | None = None) -> list[str]
         result["resolution"], result["resolution_reason"] = None, "the CRM refused it"
     done = [f"resolution {result['resolution']}" if key == "resolution_name" else key for key in done]
     # The note comes last, so it only claims what the CRM accepted.
-    if not any(f"[ref {result['call_id']}]" in note for note in crm.notes(lead_id)):
+    notes = crm.notes(lead_id)
+    if not any(f"[ref {result['call_id']}]" in note for note in notes):
+        result["filled"] = fields.fill(crm, lead, result, notes, OUTCOMES.get(result["outcome"], result["outcome"]))
+        done += [f"fields ({', '.join(result['filled'])})"] if result["filled"] else []
         crm.ask("POST", f"{path(lead_id)}/notes", json={"note": note_text(result)})
         done.append("note")
     if refused:

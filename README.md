@@ -16,7 +16,8 @@ in English or Hindi, and saves the result to the lead.
    orientation). It explains the full programs only if the person asks.
 5. If the person is interested, it agrees a time for 15 minutes with Mitul or Rohan, and takes an email address.
 6. If not, it tries once more, then says goodbye politely.
-7. It saves a note, the call status and the next follow-up to the lead in the CRM.
+7. It saves a note, the call status and the next follow-up to the lead in the CRM, and fills in fields such as the temperature
+   and the need. What your team entered, and older notes, stay.
 
 It does **not** send emails or Google Meet links. The note in the CRM asks the team to do that.
 Callers who speak Marathi or Gujarati are answered in Hindi.
@@ -114,6 +115,7 @@ phone/                THE CALL
 crm/                  THE LEADS
   fetch.py              Reads the leads and picks who is next
   update.py             Saves the result to the lead
+  fields.py             Fills in fields such as the temperature
   resolution.py         Picks the call status
   service.py            The API for the CRM's button
 

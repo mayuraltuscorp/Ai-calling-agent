@@ -107,10 +107,23 @@ The sentences are in `LINES` in `brain/agent.py`. The words it listens for are i
 
 | Written | Never changed |
 |---|---|
-| A note with the outcome, a summary and the email address | Name and phone |
+| A note with the outcome, a summary and the email address. Older notes stay | Name and phone |
 | The activity resolution, with the reason in the note | Product and stage |
 | The next follow-up | Owner |
-| The lead's email field, if it was empty and the caller confirmed the address | BANT status |
+| The lead's email field, if it was empty and the caller confirmed the address | Anything that a person entered |
+| The fields below | |
+
+**The fields** (`crm/fields.py`, chosen with `CRM_FILL_FIELDS` in `.env`):
+
+| Field | What the agent enters |
+|---|---|
+| Last Called On | The day of the call |
+| Lead Temperature | Hot or Warm. Cold only after a clear "not interested" |
+| BANT Budget, Authority, Need, Timeline | "Assumed" when the caller spoke about it. "Confirmed" is left to a colleague |
+| Calling Remarks | One line per call with what was learned, the newest on top. Older remarks stay |
+
+A field is filled in only if it is empty or "Not Known". The temperature may change with the next call, unless a person has set it.
+The note always holds everything, also what has no field. A field that the CRM does not have is skipped.
 
 **The resolution** is chosen by the AI model from the names in `CRM_RESOLUTIONS`. Copy those names from the CRM's
 dropdown, because the API does not list them. If none fits, the resolution stays as it was. If no good model is free,

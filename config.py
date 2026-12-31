@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     crm_service: str = ""
     crm_resolutions: str = ""  # comma separated, spelled exactly as in the CRM
     crm_referrer_fields: str = "introducer_name,referred_by,reference_name,ambassador_name"  # lead fields with who referred them, the first filled one counts
+    # Lead fields that are filled in after a call, see crm/fields.py. "none": only the note, the resolution and the follow-up
+    crm_fill_fields: str = "lead_temperature,last_called_on,bant_b,bant_a,bant_n,bant_t,calling_remarks"
     crm_call_field: str = "ai_call"  # beginning of the name of the lead field that asks for a call, see main.py --watch
     crm_is_test: bool = False  # true only for test leads; allows --crm --chat
 
@@ -54,6 +56,10 @@ class Settings(BaseSettings):
     @property
     def referrer_fields(self) -> list[str]:
         return [name.strip() for name in self.crm_referrer_fields.split(",") if name.strip()]
+
+    @property
+    def fill_fields(self) -> list[str]:
+        return [name.strip() for name in self.crm_fill_fields.split(",") if name.strip()]
 
     @property
     def allowed_numbers(self) -> list[str]:

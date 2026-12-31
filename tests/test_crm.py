@@ -30,6 +30,7 @@ class FakeCRM:
     def __init__(self, leads=(LEAD,), custom=None, error=None, refuse_resolution=False):
         self.leads, self.custom, self.error = list(leads), custom or {}, error
         self.refuse_resolution = refuse_resolution
+        self.fields = ()  # the custom fields that can be changed
         self.notes, self.changes, self.seen = [], [], []
         self.noted = []  # (path, note)
 
@@ -51,6 +52,10 @@ class FakeCRM:
         if request.method == "PATCH":
             if self.refuse_resolution and "resolution_name" in json.loads(request.content):
                 return httpx.Response(400, json={"ok": False, "error": "Unknown resolution."})
+            for name in json.loads(request.content).get("custom_data", {}):
+                if name not in self.fields:  # as the real one answers
+                    return httpx.Response(400, json={"ok": False, "error": f'"{name}" is not a configured lead field.'})
+            self.custom.update(json.loads(request.content).get("custom_data", {}))
             self.changes.append(json.loads(request.content))
             return httpx.Response(200, json={"ok": True})
         return httpx.Response(200, json={"ok": True, "lead": {

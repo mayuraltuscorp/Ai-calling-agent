@@ -39,6 +39,7 @@ class CRM:
             raise CRMError("CRM_BASE_URL must start with https://")
         self.client = httpx.Client(base_url=settings.crm_base_url.rstrip("/") + "/", timeout=20, transport=transport,
                                    headers={"Authorization": f"Bearer {settings.crm_api_key.strip()}"})
+        self._fields: set[str] | None = None
 
     def ask(self, method: str, path: str, **options) -> dict:
         try:
@@ -68,6 +69,12 @@ class CRM:
 
     def lead(self, lead_id: str) -> dict:
         return to_lead(self.ask("GET", path(lead_id))["lead"])
+
+    def field(self, start: str) -> str:
+        """The full name of a lead field. The CRM adds a code to most of them, as in "last_called_on_3a80a5"."""
+        if self._fields is None:
+            self._fields = {name for lead in self.leads() for name in lead["custom_data"]}
+        return next((name for name in sorted(self._fields) if re.fullmatch(rf"{re.escape(start)}(_[0-9a-f]{{2,8}})?", name)), start)
 
     def notes(self, lead_id: str) -> list[str]:
         return [item.get("note") or "" for item in self.activities(lead_id)]
