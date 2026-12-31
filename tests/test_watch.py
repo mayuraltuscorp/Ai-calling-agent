@@ -62,7 +62,7 @@ def watch(monkeypatch, tmp_path):
 
         async def conversation(self, phone, base_url):
             rung.append(phone[-1])
-            assert server.shown[-1] == (phone[-1], "Calling")  # shown before the phone rings
+            assert server.shown[-1:] == [(phone[-1], "Calling")] or not server.shown  # shown before the phone rings
             on_call(phone, desk)
             self.agent.models = models("Not Interested")
             self.agent.outcome = "not_interested"
@@ -154,3 +154,62 @@ def test_a_call_that_cannot_start_says_so(watch, monkeypatch):
     monkeypatch.setattr(main, "check", not_ready)
     server = FieldCRM([person(1)])
     assert watch(server) == "" and server.shown == [("1", "Calling"), ("1", "Not called")] and "no credit" in server.notes[0]
+
+
+# ---- a follow-up time that comes, for tests without the field ----
+
+PAST, FUTURE = "2026-12-20T09:00:00.000Z", "2099-01-01T09:00:00.000Z"
+
+
+def follow_up(number, when=FUTURE, resolution="Call Back"):
+    return person(number, "", resolution=resolution, next_follow_up_at=when)
+
+
+@pytest.fixture
+def own(monkeypatch, watch):
+    """Only these two phones may ring. set_time: what somebody does in the CRM after the start, by the round it happens in."""
+    def start(server, set_time=None, everyone=False, **more):
+        monkeypatch.setattr(settings, "call_all_leads", everyone)
+        monkeypatch.setattr(settings, "live_allowed_numbers", "9000000001,9000000002")
+        handle = FieldCRM.__call__
+
+        def acting(self, request):
+            if watch.rounds in (set_time or {}):
+                set_time.pop(watch.rounds)(self)
+            return handle(self, request)
+        monkeypatch.setattr(FieldCRM, "__call__", acting)
+        return watch(server, **more)
+    return start
+
+
+def new_time(index, when, **changes):
+    return lambda server: server.leads[index].update(next_follow_up_at=when, **changes)
+
+
+def test_a_follow_up_time_that_comes_rings_once(own):
+    server = FieldCRM([follow_up(1), follow_up(2)])
+    assert own(server, {2: new_time(0, "2026-12-30T09:00:00.000Z")}, rounds=5) == "1"
+    assert not server.shown and server.changes == [{"resolution_name": "Not Interested"}]  # no field, only the result
+
+
+def test_what_was_due_before_the_start_does_not_ring(own, capsys):
+    server = FieldCRM([follow_up(1, PAST)])
+    assert own(server) == "" and "was due before the start" in capsys.readouterr().out
+    assert own(server, {2: new_time(0, "2026-12-21T09:00:00.000Z")}) == "1"  # until it gets a new time
+
+
+def test_a_meeting_dnd_or_another_number_does_not_ring(own):
+    server = FieldCRM([follow_up(1), follow_up(2), follow_up(3)])
+    assert own(server, {2: lambda s: [new_time(0, PAST, resolution="Scheduled")(s), new_time(1, PAST, resolution="DND")(s), new_time(2, PAST)(s)]}) == ""
+
+
+def test_with_all_leads_open_a_follow_up_time_does_not_ring(own):
+    """Then follow-ups belong to the people who set them for themselves."""
+    assert own(FieldCRM([follow_up(1)]), {2: new_time(0, PAST)}, everyone=True) == ""
+
+
+def test_a_follow_up_that_may_not_be_called_is_noted_once(own, monkeypatch):
+    monkeypatch.setattr(settings, "live_calls_enabled", False)
+    server = FieldCRM([follow_up(1)])
+    assert own(server, {2: new_time(0, "2026-12-30T09:00:00.000Z")}, rounds=5) == ""
+    assert len(server.notes) == 1 and "LIVE_CALLS_ENABLED" in server.notes[0] and not server.shown

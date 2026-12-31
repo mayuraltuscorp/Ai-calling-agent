@@ -139,6 +139,12 @@ class CRM:
         """Leads that somebody set to "Call now" in the CRM, each with the full name of that field."""
         return [(lead, field) for lead in self.leads() for field in lead["custom_data"] if field.startswith(settings.crm_call_field) and wished(lead, field)]
 
+    def due(self, phones: list[str]) -> list[dict]:
+        """Leads with one of these phones whose follow-up time has come."""
+        ours = [self.lead(lead["id"]) for lead in self.leads() if normalise_phone(lead["phone"]) in phones]
+        come = [lead for lead in ours if lead["next_follow_up_at"] and moment(lead["next_follow_up_at"]) <= datetime.now(timezone.utc)]
+        return [lead for lead in come if self.standing(lead) == "due"]
+
     def next_lead(self, phones: list[str] | None, blocked: set[str] = frozenset()) -> dict:
         everyone, _ = self.waiting(phones, blocked)
         if not everyone:

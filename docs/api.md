@@ -6,7 +6,7 @@ agent does the rest: it reads the leads from the CRM, calls them one after anoth
 - [Start the program](#start-the-program)
 - [Requests](#requests)
 - [A button for every sales executive](#a-button-for-every-sales-executive)
-- [Start from a field, without a button](#start-from-a-field-without-a-button)
+- [Start from the lead, without a button](#start-from-the-lead-without-a-button)
 - [What the state looks like](#what-the-state-looks-like)
 - [Example](#example)
 - [What the CRM must offer](#what-the-crm-must-offer)
@@ -80,10 +80,16 @@ What to know:
   reaches that person's leads. An admin can create a key by service.
 - Without `user`, everything works for the whole list of the key, as described above.
 
-## Start from a field, without a button
+## Start from the lead, without a button
 
 For testing, or until the button exists. `python main.py --watch` looks at the leads every 15 seconds and does not need the API.
-A CRM admin creates one lead field, called **AI Call**, with these four options:
+There are two ways to ask for a call.
+
+**A follow-up time.** Nothing has to be prepared in the CRM. Set the resolution "Call Back" and a follow-up time a few minutes from now.
+The phone rings when that time comes, once. A lead that was due before the program started is not called until it gets a new time. This works
+only while `CALL_ALL_LEADS=false`, for the numbers in `LIVE_ALLOWED_NUMBERS`, because salespeople set follow-ups for themselves too.
+
+**A field.** A CRM admin creates one lead field, called **AI Call**, with these four options:
 
 | Option | Who sets it | Meaning |
 |---|---|---|

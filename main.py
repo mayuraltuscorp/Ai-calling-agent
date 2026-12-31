@@ -1,7 +1,7 @@
 """Altus voice agent.
 
     python main.py --all      call every CRM lead that is waiting, one after another, and update each lead
-    python main.py --watch    wait, and call each lead whose "AI Call" field in the CRM is set to "Call now"
+    python main.py --watch    wait for the CRM: call each lead that is set to "Call now", or whose follow-up time comes
     python main.py --crm      call only the next CRM lead, then update that lead
     python main.py            call your own phone; the CRM is not used
     python main.py --chat     talk to the agent by typing; no phone, no cost
@@ -251,20 +251,30 @@ async def call_all(crm: CRM, desk: Terminal, most: int | None = None, chosen: li
 
 
 async def watch(crm: CRM, desk: Terminal, every: float = 15) -> str:
-    """Calls each lead that somebody sets to "Call now" in the CRM, one after another, until Ctrl+C."""
-    if not await desk.ask('Every lead that is set to "Call now" in the CRM will ring. Set it only for people who agreed to an AI call '
-                          "that is transcribed. Type yes to start: "):
+    """Calls leads as somebody asks for it in the CRM, one after another, until Ctrl+C: a lead that is set to "Call now", and
+    a lead whose follow-up time comes. The second way is for tests, so it needs LIVE_ALLOWED_NUMBERS: people use follow-ups for themselves too."""
+    phones = may_ring() or []
+    if not await desk.ask('Leads that you set to "Call now" in the CRM will ring' + (", and those with an allowed number when their follow-up time comes"
+                          if phones else "") + ". Do this only for people who agreed to an AI call that is transcribed. Type yes to start: "):
         return "Nothing was called."
     desk.agreed, called, trouble = True, 0, ""
     await asyncio.to_thread(send_unsent, crm)
-    print('Watching the CRM. Set "AI Call" to "Call now" on a lead. Ctrl+C stops.')
+    passed = set()  # follow-ups that are over. Each one rings once at most, and never one that was due before the start
+    for lead in await asyncio.to_thread(crm.due, phones) if phones else []:
+        passed.add((lead["id"], lead["next_follow_up_at"]))
+        print(f"{lead['name']} was due before the start and is not called. Set a new follow-up time to call them.")
+    print("Watching the CRM. Ctrl+C stops.")
     while not desk.stopping:
         began = time.monotonic()
         try:
             wishes = await asyncio.to_thread(crm.wishes)
+            come = await asyncio.to_thread(crm.due, phones) if phones else []
+            wishes += [(lead, "") for lead in come if (lead["id"], lead["next_follow_up_at"]) not in passed]
             pause = max(every, 5 * (time.monotonic() - began))  # a long list is read less often
             for lead, field in wishes:
                 if not desk.stopping:
+                    if not field:
+                        passed.add((lead["id"], lead["next_follow_up_at"]))
                     called += await grant(crm, lead, field, desk)
             trouble = ""
         except CRMError as error:  # tried again after the pause. Said once, not every 15 seconds
@@ -278,9 +288,11 @@ async def watch(crm: CRM, desk: Terminal, every: float = 15) -> str:
 
 
 async def grant(crm: CRM, lead: dict, field: str, desk: Terminal) -> bool:
-    """One wish for a call. The field says "Calling" before the phone rings, so one wish never rings twice. Then "Done" or "Not called"."""
+    """One wish for a call. The field says "Calling" before the phone rings, so one wish never rings twice. Then "Done" or "Not called".
+    field is empty for a lead whose follow-up time has come."""
+    time_set = lead["next_follow_up_at"]
     lead = await asyncio.to_thread(lambda: crm.remember(crm.current(lead["id"])))
-    if not wished(lead, field):
+    if not (wished(lead, field) if field else (lead["standing"], lead["next_follow_up_at"]) == ("due", time_set)):
         return False  # somebody changed it while another call was running
     desk.next(lead)
     phone, started = normalise_phone(lead["phone"]), False
