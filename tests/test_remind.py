@@ -190,9 +190,34 @@ def test_the_commands(monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", lambda *a: "")
     monkeypatch.setattr("sys.argv", ["main.py", "--chat", "--remind"])
     assert main.main() == 0 and "This is a short reminder" in capsys.readouterr().out
-    monkeypatch.setattr("sys.argv", ["main.py", "--remind", "--all"])
-    with pytest.raises(SystemExit):
-        main.main()
+    for wrong in (["--remind", "--all"], ["--remind", "--lead", "x", "--chat"], ["--remind", "--crm"], ["--lead", "x"]):
+        monkeypatch.setattr("sys.argv", ["main.py", *wrong])
+        with pytest.raises(SystemExit):
+            main.main()
+
+
+@pytest.mark.parametrize("typed, product, rings", [("yes", "Business Scaleup Shashtra Orientation", True), ("no", "Business Scaleup Shashtra Orientation", False),
+                                                   ("yes", "Productivity Shastra Orientation", False), ("yes", None, False)])
+def test_one_lead_can_be_reminded_on_any_day(go, monkeypatch, capsys, typed, product, rings):
+    later = (datetime.now(IST) + timedelta(days=8)).replace(hour=16, minute=30)
+    for module in (brain, workflow, main):
+        monkeypatch.setattr(module, "NEXT", {"bss_": later})
+    server = FakeCRM([registered(1, product=product and {"name": product}, notes=[f"AI reminder call for {reminder_of('bss_')}: Will attend. [ref reminder-1]"]), registered(2)])
+    go(FakeCRM([]))  # puts the stand-in for the phone call in place
+    monkeypatch.setattr("builtins.input", lambda *a: typed)
+    monkeypatch.setattr(main, "CRM", lambda: connect(server))
+    monkeypatch.setattr("sys.stdout.reconfigure", lambda **k: None, raising=False)
+    monkeypatch.setattr("sys.argv", ["main.py", "--remind", "--lead", "lead 1"])
+    assert main.main() == (0 if rings else 1) and len(server.notes) == rings and not server.changes
+    shown = capsys.readouterr().out
+    assert (f"is reminded of the {reminder_of('bss_')}" in shown) == (product or "").startswith("Business")
+
+
+def test_one_lead_that_asked_for_no_calls_is_not_reminded(monkeypatch, capsys):
+    monkeypatch.setattr(main, "CRM", lambda: connect(FakeCRM([registered(1, resolution="DND")])))
+    monkeypatch.setattr("sys.stdout.reconfigure", lambda **k: None, raising=False)
+    monkeypatch.setattr("sys.argv", ["main.py", "--remind", "--lead", "lead 1"])
+    assert main.main() == 1 and "asked not to be called again" in capsys.readouterr().out
 
 
 def test_the_crm_can_start_reminders(button, crm, monkeypatch):  # noqa: F811

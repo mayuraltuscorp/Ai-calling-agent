@@ -10,6 +10,7 @@
 
     python main.py --crm --chat    practise the CRM flow by typing: fetch a lead, talk, update that lead
     python main.py --remind --chat    practise a reminder by typing
+    python main.py --remind --lead ID    remind only this lead, on any day. Good for a test with your own phone
 
 Fresh leads come first, then follow-ups that are due. Add --most 5 to --all to stop after five calls, and --lead ID to
 --crm to pick a lead yourself. Who may be called is decided by CALL_ALL_LEADS and LIVE_ALLOWED_NUMBERS in .env.
@@ -23,7 +24,7 @@ import sys
 import time
 from types import SimpleNamespace
 
-from brain.agent import NEXT, Agent
+from brain.agent import NEXT, PROGRAMS, Agent, reminder_of
 from config import normalise_phone, settings
 from crm.fetch import CRM, CRMError
 from phone.caller import blocked_numbers
@@ -78,12 +79,12 @@ def main() -> int:
         parser.error("--all goes only with --most")
     if args.watch and len(sys.argv) > 2:
         parser.error("--watch goes alone")
-    if args.remind and not set(sys.argv[1:]) <= {"--remind", "--chat"}:
-        parser.error("--remind goes alone or with --chat")
+    if args.remind and len(sys.argv) > 2 and not (args.chat and len(sys.argv) == 3 or args.lead and len(sys.argv) == 4):
+        parser.error("--remind goes alone, with --chat or with --lead ID")
     if args.most is not None and (not args.all or args.most < 1):
         parser.error("--most needs --all and a number from 1")
-    if args.lead and not args.crm:
-        parser.error("--lead needs --crm")
+    if args.lead and not (args.crm or args.remind):
+        parser.error("--lead needs --crm or --remind")
     if args.chat and args.remind and not NEXT:
         print("No date of an orientation is in facts.yaml under next_sessions.")
         return 1
@@ -94,6 +95,15 @@ def main() -> int:
         print("This writes your practice talk onto a lead. Set CRM_IS_TEST=true in .env, only while you use test leads.")
         return 1
     try:
+        if args.remind and args.lead:
+            crm = CRM()
+            lead = crm.remember(crm.chosen_lead(args.lead))
+            program = next((key for key, (_, name) in PROGRAMS.items() if name.split()[0].lower() in (lead["product"] or "").lower()), "")
+            if program not in NEXT:
+                print(f"No date is in facts.yaml under next_sessions for the product of this lead: {lead['product'] or 'none'}")
+                return 1
+            print(f"CRM        ok: {lead['name'] or lead['id']} is reminded of the {reminder_of(program)}")
+            return asyncio.run(call(normalise_phone(lead["phone"]), crm, lead, False, reminder=program))
         if args.all or args.watch or args.remind:
             desk = Terminal()
             stop_gently(desk)

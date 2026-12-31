@@ -31,6 +31,7 @@ Run `venv\Scripts\activate` first, in each new window.
 | `python main.py --watch` | Waits, and calls a lead when [somebody asks for it in the CRM](api.md#start-from-the-lead-without-a-button) | **Yes**, when asked |
 | `python main.py --remind` | [Reminds people](#reminders-before-an-orientation) of the orientation of today or tomorrow | **Yes**, those you pick |
 | `python main.py --remind --chat` | A reminder by typing | No |
+| `python main.py --remind --lead ID` | Reminds only this lead, on any day. Good for a test with your own phone | **Yes** |
 | `python -m crm.service` | Waits for the CRM's button, see [api.md](api.md) | When the CRM says so |
 | `python main.py --check` | Tests every service | No |
 | `python main.py --chat` | A talk by typing | No |
