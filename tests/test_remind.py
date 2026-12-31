@@ -87,6 +87,34 @@ def test_questions_are_answered_and_nothing_is_sold():
     assert "only a reminder of the BSSO on" in system and "Sell nothing" in system and "15 minutes were offered" not in system and "Rahul" not in str(agent.fake.seen)
 
 
+def test_a_question_that_was_heard_badly_never_ends_the_call():
+    """The first real reminder, 31 Dec 2026: the model said goodbye, twice."""
+    agent = talk(plan(action="goodbye"), plan(action="goodbye"), plan(say="The joining link comes by email after registration.", facts=["bss_orientation"]))
+    agent.reply("[unclear] yes"), agent.reply("हाँ")
+    agent.interrupted()
+    assert agent.reply("[unclear] क्या नाम है? yes") in LINES["repeat"] and not agent.ended
+    assert agent.reply("yes could you please share with the location again?") == "The joining link comes by email after registration."
+    assert not agent.ended and agent.outcome == "attending" and not agent.unanswered
+    agent.reply("no, that's all")
+    assert agent.ended and agent.outcome == "attending"  # "joining link" is not the question whether they join
+
+
+@pytest.mark.parametrize("text, ends", [("what was that, okay thank you bye", True), ("क्या नाम है?", False)])
+def test_a_farewell_still_ends_it(text, ends):
+    agent = talk(plan(action="goodbye"), plan(action="goodbye"), plan(action="goodbye"), plan(action="goodbye"))
+    agent.reply("yes"), agent.reply("yes")
+    agent.reply(text)
+    assert agent.ended == ends
+    agent.ended or agent.reply(text)  # asked to repeat once only, so it is no endless loop
+    assert agent.ended
+
+
+def test_yes_to_anything_else_asks_what():
+    agent = talk()
+    agent.reply("yes"), agent.reply("yes")
+    assert agent.reply("yes") in LINES["email_go"] and not agent.ended
+
+
 def test_the_answer_can_come_with_a_question():
     agent = talk(plan(action="meeting", say="It is a live session of 3 hours.", facts=["bss_orientation"]))
     agent.reply("yes")

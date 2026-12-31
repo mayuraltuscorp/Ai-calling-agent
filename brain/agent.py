@@ -175,6 +175,7 @@ LINES = {
     "fault": ("I am sorry, I have a technical problem. A colleague will call you back. Thank you.",
               "माफ़ कीजिए, मुझे technical problem आ रही है। हमारे colleague आपको call करेंगे। धन्यवाद।"),
 }
+FAREWELL = re.compile(r"\bbye\b|\bthank|धन्यवाद", re.I)
 PROGRAMS = {"ps_": ("PSO", "Productivity Shastra"), "bss_": ("BSSO", "Business Scale-Up Shastra")}  # the orientation and its program
 DAYS = (("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
         ("सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार", "रविवार"))
@@ -335,7 +336,7 @@ class Agent:
                 return {"action": step, "say": ""}
         elif self.referrer and self.lead.get("business") and self._last_line() in self._both("reference") and rules.says_yes(text):
             return {"action": "tools", "say": ""}  # we know their business, so we ask how they work
-        if self.remind and self.person not in ("ask", "again", "away") and "join" in self._last_line():
+        if self.remind and self.person not in ("ask", "again", "away") and any(ask in self._last_line() for ask in LINES["remind_ask"]):
             comes = rules.will_come(text)
             if comes is not None:
                 return {"action": "remind_yes" if comes else "remind_no", "say": ""}
@@ -423,10 +424,12 @@ class Agent:
         if not again and language and (roman or any(
                 rules.script_language(str(plan.get(part) or "")) not in (None, language) for part in ("say", "ask"))):
             return self.think(text, f"\n\nWrite \"say\" and \"ask\" in {'Hindi, in Devanagari letters,' if language == 'hi' else 'English'} only.", again=True)
-        if not again and plan.get("action") == "goodbye" and rules.is_question(text) and not re.search(r"\bbye\b|\bthank|धन्यवाद", text, re.I):
+        if not again and plan.get("action") == "goodbye" and rules.is_question(text) and not FAREWELL.search(text):
             return self.think(text, '\n\nThey asked a question, so the call is not over: answer it, with action "continue".', again=True)
         if plan.get("action") == "goodbye" and rules.asks_for_language(text):
             return about  # they want to go on in the other language
+        if again and plan.get("action") == "goodbye" and rules.is_question(text) and not FAREWELL.search(text) and self._last_line() not in LINES["repeat"]:
+            return {"action": "say_again", "say": ""}  # the model still wants to hang up on a question, mostly because it was heard badly
         said_yes = rules.only_yes(text)
         if not again and self._asked_before(plan.get("ask")):
             return self.think(text, f"\n\nYou already asked: {plan['ask']} Do not ask it again in any wording. " + (
@@ -573,6 +576,8 @@ class Agent:
             if action in ("reference", "tools") and self.lead.get("business"):
                 self.notes.setdefault("business", self.lead["business"])
             return self._agent_says(self._named(action if action != "other" else "remind" if self.remind else "intro"))
+        if action == "say_again":
+            return self.line("repeat")
         if self.person in ("ask", "again"):  # they are busy or ask something: that matters more now than the name
             self.person = "away" if rules.is_somebody_else(text) else "right"
         if self.person == "away" and action in ("continue", "overview", "offer", "meeting"):
