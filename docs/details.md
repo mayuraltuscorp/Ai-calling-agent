@@ -1,14 +1,63 @@
-# How the agent behaves, in detail
+# Details
 
-The [README](../README.md) explains how to set it up and use it. This page is for anyone who changes its behaviour.
-Which leads are called is in [api.md](api.md#which-leads-are-called).
+Start with the [README](../README.md). This page has everything that you only need now and then.
+
+**Using it**
+
+- [Every command](#every-command)
+- [If something goes wrong](#if-something-goes-wrong)
+
+**How it behaves**, for anyone who changes it
 
 - [What it knows about the person](#what-it-knows-about-the-person)
 - [The order of a call](#the-order-of-a-call)
 - [Agreeing a time and an email address](#agreeing-a-time-and-an-email-address)
 - [Real situations](#real-situations)
 - [What is written to the CRM](#what-is-written-to-the-crm)
+- [Where the finer settings are](#where-the-finer-settings-are)
 - [The AI models](#the-ai-models)
+- Which leads are called, and in which order: [api.md](api.md#which-leads-are-called)
+
+## Every command
+
+Run `venv\Scripts\activate` first, in each new window.
+
+| Command | What it does | Does a phone ring? |
+|---|---|---|
+| `python main.py` | Calls your own phone, without the CRM | **Yes** |
+| `python main.py --crm` | Calls the next lead that is waiting, and updates it. `--lead ID` chooses the lead | **Yes** |
+| `python main.py --all` | Calls every lead that is waiting, one after another. `--most 5` stops after five calls | **Yes** |
+| `python main.py --watch` | Waits, and calls a lead when [somebody asks for it in the CRM](api.md#start-from-the-lead-without-a-button) | **Yes**, when asked |
+| `python -m crm.service` | Waits for the CRM's button, see [api.md](api.md) | When the CRM says so |
+| `python main.py --check` | Tests every service | No |
+| `python main.py --chat` | A talk by typing | No |
+| `python main.py --crm --chat` | Practises with a lead by typing. **Updates the lead**; needs `CRM_IS_TEST=true` | No |
+| `python report.py 2026-12-30` | The figures of that day. Without a date: today | No |
+| `python -m crm.fetch` | Lists the newest leads. Changes nothing | No |
+| `python -m crm.update calls\<file>.json` | Sends a saved result to the CRM again. The note is never added twice | No |
+| `python -m pytest` | Runs the tests | No |
+
+`--to NUMBER` chooses the phone if `LIVE_ALLOWED_NUMBERS` holds more than one. `--all` shows who will be called and asks once for all.
+
+## If something goes wrong
+
+| You see | What to do |
+|---|---|
+| `No module named ...` | Run `venv\Scripts\activate`, then `pip install -r requirements.txt` |
+| `Settings NOT READY: ...` | The rest of the line names the setting in `.env` that is missing or wrong |
+| `... does not lead to this computer` | `ngrok http 8011` is not running |
+| `could not start on port 8011` | The assistant is already making a call in another window. Wait for it, or close that window |
+| A lead does not ring with `--watch` | It must be **Call Back**, not Scheduled, with a time after the program started, and its number must be in `LIVE_ALLOWED_NUMBERS` |
+| `Nobody is waiting for a call`, or `no lead that may be called ...` | The line above it says why each lead is left out. Choose one yourself with `--crm --lead ID` |
+| CRM error 401 | The CRM key is wrong. Check `CRM_API_KEY` for a missing letter or an extra `=` |
+| `CRM NOT updated` | The result is safe in `calls/`. Run the command that is printed below the message |
+| `TOO FEW for a call` | That AI model's free requests are nearly used up. The next model takes over, but the last one is clearly weaker |
+| `no model has enough requests for a call` | The free requests are used up for now. Try again later |
+| `only the weakest model is left` | The good models are used up for today. That model is not used for real leads |
+| `The service cannot start` | Fill in `AGENT_KEY` in `.env` |
+| The call breaks off, with `ConnectionClosedError` | The internet of this computer was cut. The program keeps a laptop awake, but do not close the lid |
+| The agent answers other people in the room | It hears them too. Test in a quiet place |
+| `cloudflared is missing`, or `Cloudflare gave 3 temporary addresses, but none ...` | `PUBLIC_BASE_URL` is empty, so a temporary address was tried. Set a [public address](../README.md#the-public-address) |
 
 ## What it knows about the person
 
@@ -40,6 +89,7 @@ If they say no, the agent tries once before the overview (`pitch`) and once afte
 | What happens | What the agent does |
 |---|---|
 | "Call me later" | Agrees a time to call back |
+| They speak Marathi or Gujarati | Answers in Hindi |
 | "Don't call me", or a wrong number | Ends the call at once and never calls that number again |
 | Other people talk in the room | Leaves out words that are far quieter than the caller. It cannot tell them apart before the caller has spoken, or if they sit right next to the phone |
 | A noise cuts the agent off | Goes on after two seconds, from the sentence it was at |
@@ -66,6 +116,14 @@ clear outcomes such as an agreed meeting or an unanswered call are set by rule.
 
 Some resolutions have side effects in the CRM: "Abandoned" releases the lead to the unassigned pool, and so do ten
 "Call Back" in a row.
+
+## Where the finer settings are
+
+| To change | Go to |
+|---|---|
+| How long it waits, and when it can be interrupted | The constants in `Conversation` and `Listener` in `phone/conversation.py` |
+| How names are pronounced | `SAY_AS` in `phone/speech.py` |
+| What each CRM resolution means | `MEANINGS` in `crm/resolution.py` |
 
 ## The AI models
 
