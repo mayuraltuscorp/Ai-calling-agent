@@ -96,6 +96,14 @@ LINES = {
     "tools": ("As I understand, {company} is in {business}. Which software or tools do you use for the daily work?",
               "मेरी जानकारी के अनुसार {company} {business} में है। रोज़ के काम के लिए आप कौन से software या tools use करते हैं?"),
     "reference_from": ("{who} gave us your reference.", "{who} ने हमें आपका reference दिया है।"),
+    # Only for a reminder call before an orientation
+    "remind": ("This is a short reminder: the {program} orientation, {short}, is on {when}. Will you be able to join?",
+               "एक छोटा सा reminder है: {program} orientation, यानी {short}, {when} है। क्या आप join कर पाएंगे?"),
+    "remind_ask": ("Will you be able to join?", "क्या आप join कर पाएंगे?"),
+    "remind_yes": ("Wonderful, the team looks forward to seeing you. Anything else you'd like to know?",
+                   "बहुत बढ़िया, हमारी team आपका इंतज़ार करेगी। और कुछ जानना चाहेंगे?"),
+    "remind_no": ("Thank you for telling me. The team will talk to you about another date. Anything else you'd like to know?",
+                  "बताने के लिए धन्यवाद। दूसरी तारीख के लिए हमारी team आपसे बात करेगी। और कुछ जानना चाहेंगे?"),
     "opt_out": ("Understood. I have noted that we should not call you again. Thank you.",
                 "ठीक है। मैंने नोट कर लिया है कि आपको दोबारा call नहीं करना है। धन्यवाद।"),
     "wrong_number": ("Sorry for the trouble. We will not call this number again.",
@@ -167,6 +175,7 @@ LINES = {
     "fault": ("I am sorry, I have a technical problem. A colleague will call you back. Thank you.",
               "माफ़ कीजिए, मुझे technical problem आ रही है। हमारे colleague आपको call करेंगे। धन्यवाद।"),
 }
+PROGRAMS = {"ps_": ("PSO", "Productivity Shastra"), "bss_": ("BSSO", "Business Scale-Up Shastra")}  # the orientation and its program
 DAYS = (("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
         ("सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार", "रविवार"))
 
@@ -272,11 +281,17 @@ class Models:
         raise ModelError("; ".join(problems) or "every model is out of quota for now")
 
 
-class Agent:
-    """One conversation. reply() for text; think() and speak() separately on the phone."""
+def reminder_of(program: str) -> str:
+    """How a reminder is named for the team, for example "BSSO on 08 Jan 2027 at 16:30"."""
+    return f"{PROGRAMS[program][0]} on {NEXT[program]:%d %b %Y at %H:%M}"
 
-    def __init__(self, lead: dict | None = None, models: Models | None = None):
-        self.lead, self.models = lead or {}, models or Models()
+
+class Agent:
+    """One conversation. reply() for text; think() and speak() separately on the phone.
+    remind: "ps_" or "bss_" makes it a reminder of that orientation. Then nothing is sold."""
+
+    def __init__(self, lead: dict | None = None, models: Models | None = None, remind: str = ""):
+        self.lead, self.models, self.remind = lead or {}, models or Models(), remind
         self.hindi = False
         self.ended = False
         self.outcome = "incomplete"
@@ -302,7 +317,10 @@ class Agent:
         # else who wants to talk). "" if the CRM has no name to ask for.
         self.person = "ask" if self.name or self.referrer else ""
         self.began = 0  # where the talk itself starts in the transcript, after the question for the name
-        self.opening = self._agent_says(self._named("opening_name") if self.person else LINES["opening"][0])
+        if remind:  # as if the talk were over: only their questions about this orientation are left
+            self.program, self.overviewed, self.offered, self.later = remind, True, True, True
+        self.opening = self._agent_says(self._named("opening_name") if self.person else LINES["opening_name"][0].replace(
+            "Am I speaking with {name}?", self._named("remind")) if remind else LINES["opening"][0])
 
     # ---- thinking ----
 
@@ -317,6 +335,10 @@ class Agent:
                 return {"action": step, "say": ""}
         elif self.referrer and self.lead.get("business") and self._last_line() in self._both("reference") and rules.says_yes(text):
             return {"action": "tools", "say": ""}  # we know their business, so we ask how they work
+        if self.remind and self.person not in ("ask", "again", "away") and "join" in self._last_line():
+            comes = rules.will_come(text)
+            if comes is not None:
+                return {"action": "remind_yes" if comes else "remind_no", "say": ""}
         # "What does it cost?" means the orientation we just presented. Asked again, they mean the program.
         price = self.overviewed and rules.asks_the_price(text) and not (rules.program_named(text) or rules.names_the_program(text)
                                                                         or self._fees(text, "spoken_orientation_fees") in self._last_line())
@@ -544,17 +566,19 @@ class Agent:
         self.failures = 0
         self._remember(plan, text)
         action = plan["action"]
-        if action in ("intro", "reference", "tools", "other", "not_them", "who_again"):
+        if action in ("intro", "reference", "remind", "tools", "other", "not_them", "who_again"):
             self.person = {"not_them": "away", "who_again": "again", "other": "other"}.get(action, "right")
             if action in ("intro", "other"):
                 self.began = len(self.transcript)
             if action in ("reference", "tools") and self.lead.get("business"):
                 self.notes.setdefault("business", self.lead["business"])
-            return self._agent_says(self._named("intro" if action == "other" else action))
+            return self._agent_says(self._named(action if action != "other" else "remind" if self.remind else "intro"))
         if self.person in ("ask", "again"):  # they are busy or ask something: that matters more now than the name
             self.person = "away" if rules.is_somebody_else(text) else "right"
         if self.person == "away" and action in ("continue", "overview", "offer", "meeting"):
             action = "callback"  # nothing about the programs to somebody else
+        if self.remind and self.person != "away" and action not in ("dates", "email_go", "goodbye", "opt_out", "wrong_number"):
+            return self._reminder(action, plan, text)
         if action == "dates":
             return self._dates(text)
         if action == "which_day":
@@ -724,22 +748,48 @@ class Agent:
             return "overview"
         return action
 
+    def _reminder(self, action: str, plan: dict, text: str) -> str:
+        """In a reminder call: whether they come, and answers to their questions. Nothing is sold."""
+        when = NEXT[self.remind]
+        facts = [i for i in plan.get("facts") or [] if isinstance(i, str) and i in FACTS][:5]
+        say = self._safe(rules.without_filler(rules.polish(plan["say"].strip())), "say", facts, f"{when:%d %H %I %M}")
+        say = " ".join(s for s in SENTENCES.split(without(SEND, without(BOOKED, without(TALK, say)))) if "?" not in s)
+        comes = {"remind_yes": "attending", "meeting": "attending", "remind_no": "not_attending", "not_interested": "not_attending"}.get(action)
+        if comes and comes != self.outcome:
+            self.outcome = comes
+            return self._agent_says(f"{say if rules.is_question(text) else ''} {self._line('remind_yes' if comes == 'attending' else 'remind_no')}")
+        if action == "callback":  # busy, and they have heard what it is about
+            self.ended, self.outcome = True, "completed" if self.outcome == "incomplete" else self.outcome
+            return self.line("goodbye")
+        if not say and rules.is_question(text):
+            self.unanswered.append(text)
+            say = self._line("colleague")
+        ask = "" if self.outcome in ("attending", "not_attending") else self._line("remind_ask")
+        return self._agent_says(f"{say} {ask}".strip() or self._line("repeat"))
+
+    def _is_away(self, text: str) -> bool:
+        return self.person == "away" or self.person in ("ask", "again") and rules.is_somebody_else(text)
+
     def _step(self, text: str) -> str:
         online = " The talk is online, on Google Meet: never offer to meet in person."
+        if self.remind and not self.when and not self._is_away(text):
+            return (f"this call is only a reminder of the {PROGRAMS[self.remind][0]} on {self._spoken(NEXT[self.remind], False)}. Sell nothing, and do not ask "
+                    'about their business. Answer what they ask from FACTS, and leave "ask" empty. They will come: action "meeting". They cannot '
+                    'come: "not_interested". They ask nothing more: "goodbye".')
         if self.when:
             return 'a time is agreed. If they ask something, answer it with action "continue". Only when they ask nothing more: "goodbye".' + online
         if "objection" in self.persuaded and not self.offered:
             return ("They were asked what holds them back. Answer that one point honestly from FACTS, in at most two sentences, and ask "
                     "whether that changes anything. If they still say no, use not_interested.")
-        if self.later:
+        if self.later and not self.remind:
             return 'they will say later which time suits them. Never ask for a day or time again. Answer what they ask; when they ask nothing more: "goodbye".' + online
-        if self.offered:
+        if self.offered and not self.remind:
             return "5. The 15 minutes were offered. If they agree, find out the day and the time." + online
-        if self.overviewed:
+        if self.overviewed and not self.remind:
             chosen = {"ps_": " The caller means Productivity Shastra: speak only of that, the PSO first.", "bss_": " The caller means Business Scale-Up Shastra: speak only of that, the BSSO first."}
             software = "" if "ps_" in (rules.program_named(text), self.program) or "software" in self.notes else " If the BSSO fits them, ask once which software or automation they already use."
             return "3 or 4. Both orientations were presented. Do not present them again." + chosen.get(self.program, "") + software
-        if self.person == "away" or self.person in ("ask", "again") and rules.is_somebody_else(text):
+        if self._is_away(text):
             return ('somebody else has the phone, and the person we want is not there. Only find out the day and time to call again, action "callback". '
                     "If they ask what it is about: Altus Corp helps business owners save time and build systems.")
         known = ""
@@ -754,9 +804,11 @@ class Agent:
         """A line in English and in Hindi, with what the CRM knows about this lead."""
         who, company = self.referrer, self.lead.get("company")
         founder = "manan" in who.lower()  # the direct reference of CA Manan Vasa
+        short, program = PROGRAMS.get(self.remind, ("", ""))
         return [(line or "").format(who=("Altus Corp को lead करने वाले CA Manan Vasa" if hindi else "CA Manan Vasa, who leads Altus Corp,") if founder else who,
                                     name=self.name or ("business के owner" if hindi else "the owner of the business"),
-                                    company=company or ("आपका business" if hindi else "your business"), business=self.lead.get("business"))
+                                    company=company or ("आपका business" if hindi else "your business"), business=self.lead.get("business"),
+                                    short=short, program=program, when=self._spoken(NEXT[self.remind], bool(hindi)) if self.remind else "")
                 for hindi, line in enumerate(LINES[name])]
 
     def _named(self, name: str) -> str:
@@ -764,22 +816,22 @@ class Agent:
 
     def _who_is_there(self, text: str) -> str | None:
         """What their answer to "am I speaking with ...?" leads to. Only the right person hears who referred them. None: the model answers."""
-        begin = "reference" if self.referrer else "intro"
+        begin = "remind" if self.remind else "reference" if self.referrer else "intro"
         if rules.is_unknown_here(text):
             return "wrong_number"
         offers = rules.offers_to_talk(text)  # "he is out, but you can tell me"
-        talks = offers and not self.referrer
+        talks = offers and (self.remind or not self.referrer)
         if self.person == "away":
             here = not rules.names_a_time(text) and (rules.says_yes(text) and not offers or re.match(r"\W*(hello|yes|speaking|हेलो|हैलो)(?!\w)", text, re.I))
             return begin if here else "other" if talks else None
         if rules.is_somebody_else(text):
             return "other" if talks else None if rules.names_a_time(text) else "not_them"
-        if rules.is_busy(text) or rules.refuses(text):
-            return None
+        if not self.remind and (rules.is_busy(text) or rules.refuses(text)):
+            return None  # a reminder is one sentence, so also a busy person hears it
         unclear = rules.asks_who_is_there(text) or rules.asks_for_language(text)
         if self.person == "ask" and (unclear or self._last_line() in LINES["still_there"] and rules.only_yes(text)):
             return "who_again"
-        if not self.referrer and rules.is_question(text) and not (unclear or rules.asks_who_calls(text)):
+        if begin == "intro" and rules.is_question(text) and not (unclear or rules.asks_who_calls(text)):
             return None
         return begin
 
@@ -1026,11 +1078,12 @@ class Agent:
             r"What time on|कौन सा समय ठीक", t["text"]) and (t["speaker"] == "caller" or t["text"] == self._last_line())]
         return any(rules.names_the_hour(words, when.hour) for words in (text, *(t["text"] for t in recent)))
 
-    def _spoken(self, when: datetime) -> str:
-        day, clock = DAYS[self.hindi][when.weekday()], str(when.hour % 12 or 12)
+    def _spoken(self, when: datetime, hindi: bool | None = None) -> str:
+        hindi = self.hindi if hindi is None else hindi
+        day, clock = DAYS[hindi][when.weekday()], str(when.hour % 12 or 12)
         if when.minute:
             clock += f":{when:%M}"
-        if self.hindi:
+        if hindi:
             return f"{day}, {when.day} तारीख, {clock} बजे"
         return f"{day} {when.day} {when:%B} at {clock} {when:%p}"
 
@@ -1041,11 +1094,11 @@ class Agent:
             parts.append(f"Call back on {self.when:%d %b %Y at %H:%M} IST.")
         if self.unanswered:
             parts.append("Colleague to answer: " + "; ".join(dict.fromkeys(self.unanswered)) + ".")
-        return " ".join(parts) or "Nothing was learned about the business."
+        return " ".join(parts) or ("" if self.remind else "Nothing was learned about the business.")
 
     def result(self) -> dict:
         return {"lead_id": self.lead.get("id"), "outcome": self.outcome, "interest": self.interest,
                 "follow_up_at": self.when.isoformat() if self.when else None,
                 "email": self.email or self.draft or None, "email_confirmed": bool(self.email), "notes": self.notes,
                 "unanswered": self.unanswered, "summary": self.summary(), "transcript": self.transcript,
-                "faults": self.faults}
+                "faults": self.faults, **({"reminder": reminder_of(self.remind)} if self.remind else {})}

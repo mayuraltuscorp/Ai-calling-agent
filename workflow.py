@@ -2,6 +2,7 @@
 
 call()      one phone call from start to end
 call_all()  every lead that is waiting, one after another
+remind()    everybody who registered for the orientation of today or tomorrow
 watch()     waits for somebody to ask for a call in the CRM
 finish()    saves the result on this computer first, then in the CRM
 
@@ -9,14 +10,16 @@ main.py starts these from the command line, and crm/service.py starts them for t
 """
 import asyncio
 import json
+import re
 import sys
 import time
+from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime, timedelta
 
 import httpx
 
-from brain.agent import IST, Agent, ModelError, Models
+from brain.agent import IST, NEXT, PROGRAMS, Agent, ModelError, Models, reminder_of
 from config import CALLS, normalise_phone, settings
 from crm.fetch import BROKE_OFF, CALL_NOW, MAX_TRIES, CRM, CRMError, moment, wished
 from crm.update import Refused, send, show, unsent
@@ -55,11 +58,24 @@ class Terminal:
     async def ask(self, question: str) -> bool:
         return (await asyncio.to_thread(input, question)).strip().lower() == "yes"
 
+    def show(self, leads: list[dict], left_out: dict[str, int], detail: str) -> None:
+        for number, lead in enumerate(leads, 1):
+            print(f"  {number}. {lead['name'] or '(no name)'}, phone ending {normalise_phone(lead['phone'])[-4:]}, {lead[detail] or 'no status'}{by_reference(lead)}")
+        print("Not called now: " + (", ".join(f"{count} {reason}" for reason, count in left_out.items()) or "nobody"))
+
+    async def who_registered(self, leads: list[dict], left_out: dict[str, int], reminder: str) -> list[dict]:
+        """The stage "Pre BSSO" does not say who registered, so a person picks them."""
+        self.show(leads, left_out, "resolution")
+        if not leads:
+            return []
+        typed = (await asyncio.to_thread(input, f"Who registered for the {reminder} and agreed to an AI call that is transcribed?\n"
+                                         "Type all, or their numbers such as 1,3. Anything else calls nobody: ")).strip().lower()
+        numbers = re.findall(r"\d+", typed) if re.fullmatch(r"[\d,\s]+", typed) else []
+        return [lead for number, lead in enumerate(leads, 1) if typed == "all" or str(number) in numbers]
+
     async def agrees_to_all(self, leads: list[dict], left_out: dict[str, int]) -> bool:
         """Shows who will be called, and asks once for all of them."""
-        for number, lead in enumerate(leads, 1):
-            print(f"  {number}. {lead['name'] or '(no name)'}, phone ending {normalise_phone(lead['phone'])[-4:]}, {lead['standing']}{by_reference(lead)}")
-        print("Not called now: " + (", ".join(f"{count} {reason}" for reason, count in left_out.items()) or "nobody"))
+        self.show(leads, left_out, "standing")
         if not leads:
             return False
         return await self.ask(f"This rings {len(leads)} phones, one after another. Did all these people agree to an AI call "
@@ -136,10 +152,11 @@ def talk_text(result: dict) -> str:
     return "\n".join(lines)
 
 
-async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool, desk: Terminal | None = None) -> int:
+async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool, desk: Terminal | None = None, reminder: str = "") -> int:
+    """reminder: "ps_" or "bss_" for a reminder of that orientation instead of a sales call."""
     desk = desk or Terminal()
     speech, plivo = Speech(), Plivo()
-    agent = Agent(lead)
+    agent = Agent(lead, remind=reminder)
     phone_call = PhoneCall(agent, speech, plivo)
     try:
         if only_check:
@@ -153,8 +170,8 @@ async def call(phone: str, crm: CRM | None, lead: dict | None, only_check: bool,
                     return 1
                 desk.say(f"\nThis will ring the phone ending {phone[-4:]} and use Plivo credit.")
                 if crm:
-                    desk.say(f"Afterwards the CRM lead {lead['name'] or lead['id']} is updated: activity resolution, "
-                             "follow-up and a note.")
+                    desk.say(f"Afterwards the CRM lead {lead['name'] or lead['id']} is updated: " + (
+                        "a note." if reminder else "activity resolution, follow-up, fields and a note."))
                 if not await desk.agrees():
                     return 1
                 await asyncio.gather(*(speech.speak(piece) for piece in sentences(agent.opening)))  # ready to play
@@ -196,6 +213,29 @@ async def call_all(crm: CRM, desk: Terminal, most: int | None = None, chosen: li
         left_out["called, but the CRM has not taken the result"] = len(held)
     if not await desk.agrees_to_all(leads, left_out):
         return "Nothing was called." if leads else "Nobody is waiting for a call."
+    return await ring(crm, desk, leads, lambda lead: lead["standing"] in CALL_NOW and desk.user in ("", lead["assigned_to"]))
+
+
+async def remind(crm: CRM, desk: Terminal, chosen: list[str] | None = None) -> str:
+    """Reminds everybody who registered for an orientation, on the day before or on the day itself. Returns why it ended.
+    The dates come from facts.yaml. chosen: only these lead ids."""
+    now, ended = datetime.now(IST), []
+    coming = {program: when for program, when in NEXT.items() if when > now}
+    for program in [p for p, when in coming.items() if (when.date() - now.date()).days <= 1]:
+        short, reminder = PROGRAMS[program][0], reminder_of(program)
+        async with desk.turn():
+            leads, left_out = await asyncio.to_thread(crm.to_remind, short, reminder, may_ring(), blocked_numbers(), chosen, desk.user)
+        leads = await desk.who_registered(leads, left_out, reminder)
+        done = await ring(crm, desk, leads, lambda lead: lead["standing"] != "blocked" and desk.user in ("", lead["assigned_to"]), program) if leads else "Nobody was called."
+        ended.append(f"{reminder}: {done}")
+        if desk.stopping:
+            break
+    dates = ", ".join(map(reminder_of, coming)) or "no date is in facts.yaml"
+    return " ".join(ended) or f"Nobody is reminded now, because reminders go out on the day before and on the day itself. Coming up: {dates}."
+
+
+async def ring(crm: CRM, desk: Terminal, leads: list[dict], may: Callable[[dict], bool], reminder: str = "") -> str:
+    """Calls these leads one after another. may: whether a lead may still be called, asked right before its phone rings."""
     desk.agreed, called, failed = True, 0, 0
     for listed in leads:
         async with desk.turn():
@@ -206,9 +246,9 @@ async def call_all(crm: CRM, desk: Terminal, most: int | None = None, chosen: li
             started = False
             try:
                 lead = await asyncio.to_thread(crm.current, listed["id"])  # somebody may have changed it since
-                if lead["standing"] in CALL_NOW and desk.user in ("", lead["assigned_to"]):
+                if may(lead):
                     lead = await asyncio.to_thread(crm.remember, lead)
-                    started = await call(normalise_phone(lead["phone"]), crm, lead, False, desk) == 0
+                    started = await call(normalise_phone(lead["phone"]), crm, lead, False, desk, reminder) == 0
                 else:
                     desk.say("Not called: the lead was changed in the CRM meanwhile")
                     started = None
@@ -324,10 +364,10 @@ def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall, pra
     now = datetime.now(IST)
     while (file := CALLS / f"{now:%Y-%m-%d-%H%M%S}.json").exists():
         now += timedelta(seconds=1)
-    result = {"call_id": f"call-{now:%Y%m%d-%H%M%S}", "called_at": now.isoformat(timespec="seconds"),
+    result = {"call_id": f"{'reminder' if agent.remind else 'call'}-{now:%Y%m%d-%H%M%S}", "called_at": now.isoformat(timespec="seconds"),
               **({"started_by": started_by} if started_by else {}), **({"practice": True} if practice else {}), **agent.result(), "seconds": phone_call.seconds, "timings": phone_call.timings}
     if crm:
-        if not phone_call.ended_here:  # who ends a call on purpose decides about the next one
+        if not (phone_call.ended_here or agent.remind):  # who ends a call on purpose decides about the next one
             try_again(result, agent.lead, now)
         result["in_crm"] = False
     CALLS.mkdir(exist_ok=True)

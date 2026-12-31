@@ -95,6 +95,11 @@ class Desk(workflow.Terminal):
         self.run |= {"total": len(leads), "left_out": left_out}
         return bool(leads)
 
+    async def who_registered(self, leads: list[dict], left_out: dict[str, int], reminder: str) -> list[dict]:
+        self.run["total"] += len(leads)
+        self.run["left_out"] = {reason: self.run["left_out"].get(reason, 0) + left_out.get(reason, 0) for reason in {**self.run["left_out"], **left_out}}
+        return leads  # the CRM user chose them
+
     def next(self, lead: dict) -> None:
         self.clear(lead["id"], lead["name"] or "")
 
@@ -120,8 +125,8 @@ class Desk(workflow.Terminal):
         self.run = None
         self.clear(lead_id)
 
-    def start_all(self, most: int | None, chosen: list[str] | None) -> None:
-        self.start(lambda: self._all(chosen))
+    def start_all(self, most: int | None, chosen: list[str] | None, reminder: bool = False) -> None:
+        self.start(lambda: self._all(chosen, reminder))
         self.run = {"most": most, "total": 0, "called": 0, "left_out": {}, "calls": [], "ended": ""}
         self.clear()
 
@@ -153,8 +158,8 @@ class Desk(workflow.Terminal):
             elif await workflow.call(phone, crm, lead, False, self) != 0:
                 self.problem = self.problem or "The call did not start."
 
-    async def _all(self, chosen: list[str] | None) -> None:
-        self.run["ended"] = await workflow.call_all(CRM(), self, self.run["most"], chosen)
+    async def _all(self, chosen: list[str] | None, reminder: bool) -> None:
+        self.run["ended"] = await (workflow.remind(CRM(), self, chosen) if reminder else workflow.call_all(CRM(), self, self.run["most"], chosen))
 
     def stage(self) -> str:
         if not self.task:
@@ -205,6 +210,11 @@ class Everyone(Who):
     most: int | None = Field(None, ge=1)
 
 
+class Registered(Who):
+    agreed: bool = False
+    lead_ids: list[str] = Field(min_length=1, max_length=500)
+
+
 def make_app() -> FastAPI:
     office = Office()
 
@@ -237,6 +247,12 @@ def make_app() -> FastAPI:
         if body.user and not body.lead_ids:
             raise HTTPException(422, "Send the leads that this user chose as \"lead_ids\".")
         office.desk(body.user).start_all(body.most, body.lead_ids)
+        return {"ok": True}
+
+    @app.post("/api/remind")
+    async def remind(body: Registered):
+        need(body.agreed)
+        office.desk(body.user).start_all(None, body.lead_ids, reminder=True)
         return {"ok": True}
 
     @app.post("/api/stop")

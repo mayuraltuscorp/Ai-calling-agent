@@ -21,6 +21,7 @@ PAGE = 100  # the API's maximum
 DO_NOT_CALL = "DO NOT CALL"
 CALL_MARK = "[ref call-"  # in every note this agent writes
 MAX_TRIES = 3  # calls without an answer, then the lead is left to a person
+REMINDER = "AI reminder call for "  # begins the note of a reminder. Such a call is no sales call, so CALL_MARK is not in it
 BROKE_OFF = "The call broke off."  # in the note of such a call
 CALL_NOW = ("fresh", "due")
 WISH = "Call now"  # what a person sets in the "AI Call" field of a lead to have it called
@@ -143,6 +144,37 @@ class CRM:
                 taken.add(phone)
                 (fresh if standing == "fresh" else due).append(lead)
         return fresh + sorted(due, key=lambda lead: moment(lead["next_follow_up_at"])), dict(left_out)
+
+    def to_remind(self, short: str, reminder: str, phones: list[str] | None, blocked: set[str] = frozenset(),
+                  chosen: list[str] | None = None, owner: str = "") -> tuple[list[dict], dict[str, int]]:
+        """Leads in the stage before an orientation ("Pre BSSO"), and how many of them are left out for which reason.
+        short: PSO or BSSO. reminder: with its date, as in the note, so that nobody is reminded twice."""
+        everyone, left_out = self.leads(), Counter()
+        picked = [lead for lead in everyone if (lead["stage"] or "").strip().lower() == f"pre {short.lower()}" and (chosen is None or lead["id"] in chosen)]
+        numbers = {normalise_phone(lead["phone"]) for lead in picked} - {None}
+        with ThreadPoolExecutor(4) as pool:
+            same_phone = list(pool.map(lambda lead: self.current(lead["id"]), [lead for lead in everyone if normalise_phone(lead["phone"]) in numbers]))
+        stop = set(blocked) | {normalise_phone(lead["phone"]) for lead in same_phone if lead["standing"] == "blocked"}
+        leads, details = {}, {lead["id"]: lead for lead in same_phone}
+        for lead in picked:
+            lead, phone = details.get(lead["id"], lead), normalise_phone(lead["phone"])
+            if not phone:
+                left_out["no Indian mobile number"] += 1
+            elif phones is not None and phone not in phones:
+                left_out["not in LIVE_ALLOWED_NUMBERS"] += 1
+            elif owner and lead["assigned_to"] != owner:
+                left_out["assigned to somebody else"] += 1
+            elif phone in stop:
+                left_out[LEFT_OUT["blocked"]] += 1
+            elif re.search(r"not interested|junk", lead["resolution"] or "", re.I):
+                left_out["not interested"] += 1
+            elif any(f"{REMINDER}{reminder}" in note and ": Not answered" not in note for note in self.notes(lead["id"])):
+                left_out["reminded already"] += 1
+            elif phone in leads:
+                left_out["same phone as another lead"] += 1
+            else:
+                leads[phone] = lead
+        return list(leads.values()), dict(left_out)
 
     def wishes(self) -> list[tuple[dict, str]]:
         """Leads that somebody set to "Call now" in the CRM, each with the full name of that field."""

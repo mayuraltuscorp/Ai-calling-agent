@@ -321,6 +321,17 @@ def refuses(text: str) -> bool:
                           r"|(interest|इंटरेस्ट|चाहिए|चाहिये|ज़रूरत|जरूरत).{0,12}(नहीं|nahi)|(नहीं|nahi).{0,12}(interest|इंटरेस्ट|चाहिए|चाहिये|ज़रूरत|जरूरत)", text, re.I))
 
 
+def will_come(text: str) -> bool | None:
+    """The answer to "will you be able to join?". None: not clear."""
+    if is_question(text):
+        return None
+    if says_no(text) or refuses(text) or re.search(r"\b(can't|cannot|can not|won't|will not|unable|not able|not possible|not coming)\b|नहीं|मुश्किल", text, re.I):
+        return False
+    return True if says_yes(text) or re.search(
+        r"\b(will|i'll|we'll|i'm|i am|we are) (\w+ )?(be there|com(e|ing)|join(ing)?|attend(ing)?)\b|\b(definitely|of course)\b|आऊँगा|आऊंगा|आऊँगी|आऊंगी|आएँगे|आएंगे"
+        r"|(join|attend) कर(ूँ|ूं|ें|े)ग|ज़रूर|जरूर|पक्का", text, re.I) else None
+
+
 def is_unknown_here(text: str) -> bool:
     """Nobody at this number knows the person we asked for."""
     return bool(re.search(r"\bno ?(one|body)\b.{0,12}\b(by|of|with) (this|that) name\b|\bno ?(one|body) (named|called)\b|\bno such (person|name)\b|\bthere(?:'s| is) no \w+( \w+)? (?:at|on) this number\b"

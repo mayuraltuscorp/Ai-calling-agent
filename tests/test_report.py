@@ -33,3 +33,9 @@ def test_only_real_calls_of_that_day(tmp_path):
     for name, more in {"2026-12-30-101010": {}, "2026-12-30-111111": {"practice": True}, "2026-12-29-101010": {}}.items():
         (tmp_path / f"{name}.json").write_text(json.dumps(call("meeting", **more)), encoding="utf-8")
     assert len(calls_of(DAY, tmp_path)) == 1
+
+
+def test_reminders_have_their_own_line():
+    calls = [call("meeting", "hot"), *(call(outcome, reminder="BSSO on 08 Jan 2027 at 16:30", unanswered=["Is there parking?"]) for outcome in ("attending", "not_attending", "no_answer"))]
+    text = report(DAY, calls)
+    assert "Calls: 1\nAnswered: 1" in text and "Reminders of an orientation: 3, will attend: 1, cannot: 1" in text and "- Is there parking?" in text

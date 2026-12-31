@@ -6,6 +6,7 @@ agent does the rest: it reads the leads from the CRM, calls them one after anoth
 - [Start the program](#start-the-program)
 - [Requests](#requests)
 - [A button for every sales executive](#a-button-for-every-sales-executive)
+- [Reminders before an orientation](#reminders-before-an-orientation)
 - [Start from the lead, without a button](#start-from-the-lead-without-a-button)
 - [What the state looks like](#what-the-state-looks-like)
 - [Example](#example)
@@ -35,6 +36,7 @@ browser, or everyone who opens the page can read the key. The CRM decides who ma
 |---|---|---|
 | `GET /api/leads` | | Who would be called now, and how many are left out for which reason. Calls nobody |
 | `POST /api/run` | `{"agreed": true, "most": 10}` | Calls everyone who is waiting. `most` is optional |
+| `POST /api/remind` | `{"agreed": true, "lead_ids": ["..."]}` | [Reminds people](#reminders-before-an-orientation) of tomorrow's orientation |
 | `POST /api/stop` | | Ends the run after the call that is running |
 | `POST /api/call` | `{"lead_id": "...", "agreed": true}` | Calls one lead |
 | `POST /api/end` | | Hangs up the call that is running. A run goes on with the next lead |
@@ -80,6 +82,20 @@ What to know:
 - **The key in `CRM_API_KEY` must read and write the leads of everyone** who gets a button. A key that is bound to one user only
   reaches that person's leads. An admin can create a key by service.
 - Without `user`, everything works for the whole list of the key, as described above.
+
+## Reminders before an orientation
+
+On the day before a PSO or BSSO, and on the day itself, a short call can remind the people who registered:
+
+```
+POST /api/remind    {"agreed": true, "user": "2f4db0ec-...", "lead_ids": ["1cc89a84-...", "077ff99e-..."]}
+```
+
+- `lead_ids` is required, because only the CRM user knows who registered. Leads that are not in the stage `Pre PSO` or `Pre BSSO` of that
+  orientation are not called.
+- It runs like `POST /api/run`: watch it with `GET /api/state`, stop it with `POST /api/stop`.
+- The date comes from `facts.yaml`. On other days nobody is called, and `ended` says which date comes next.
+- Only a note is written: "Will attend" or "Cannot attend, please offer another date".
 
 ## Start from the lead, without a button
 
@@ -162,7 +178,7 @@ The agent uses the Marketplace Leads API. To move from the test CRM to the real 
 | `CRM_RESOLUTIONS` | Every activity resolution the agent may set, spelled exactly as in the CRM |
 | `CALL_ALL_LEADS` | `true`: every lead may be called. `false`: only the numbers in `LIVE_ALLOWED_NUMBERS` |
 
-These requests are used: `GET leads`, `GET leads/{id}`, `GET leads/{id}/notes`, `PATCH leads/{id}` with `resolution_name`,
+These requests are used: `GET leads`, `GET leads/{id}`, `GET leads/{id}/notes`, `PATCH leads/{id}` with `custom_data` ([these fields](details.md#what-is-written-to-the-crm)), `resolution_name`,
 `follow_up_at` or `email`, and `POST leads/{id}/notes`. Test the connection with `python -m crm.fetch`, which changes nothing.
 
 ## Leads that somebody referred

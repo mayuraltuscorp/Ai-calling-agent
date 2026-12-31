@@ -12,19 +12,23 @@ from pathlib import Path
 
 from brain.agent import Models
 from crm import fields
-from crm.fetch import CRM, DO_NOT_CALL, CRMError, moment, path
+from crm.fetch import CRM, DO_NOT_CALL, REMINDER, CRMError, moment, path
 from crm.resolution import choose
 
 MAX_NOTE = 2000
 OUTCOMES = {"meeting": "Wants to talk to the team", "callback": "Asked to be called later",
+            "attending": "Will attend", "not_attending": "Cannot attend, please offer another date",
             "completed": "Conversation finished", "incomplete": "Call ended early", "not_interested": "Not interested",
             "opt_out": "Asked us not to call", "wrong_number": "Wrong number", "no_answer": "Not answered"}
 
 
 def note_text(result: dict) -> str:
     warning = f"{DO_NOT_CALL} THIS PERSON AGAIN. " if result["outcome"] in ("opt_out", "wrong_number") else ""
-    text = (f"{warning}AI voice agent call: {OUTCOMES.get(result['outcome'], result['outcome'])}. "
-            f"Interest: {result['interest']}. {result['summary']}")
+    outcome = OUTCOMES.get(result["outcome"], result["outcome"])
+    if result.get("reminder"):
+        text = f"{warning}{REMINDER}{result['reminder']}: {outcome}. {result['summary']}".strip()
+    else:
+        text = f"{warning}AI voice agent call: {outcome}. Interest: {result['interest']}. {result['summary']}"
     if result.get("email"):
         text += f" Email: {result['email']}{'' if result.get('email_confirmed') else ' (not confirmed by them)'}."
     if result["outcome"] == "meeting" and result["follow_up_at"] and not result.get("retry"):
@@ -69,10 +73,13 @@ def show(crm: CRM, lead_id: str, field: str, value: str, why: str = "") -> None:
 def save_call(crm: CRM, result: dict, models: Models | None = None) -> list[str]:
     """Returns what was changed. Safe to repeat: the note is not added twice."""
     lead_id = result["lead_id"]
-    if not result.get("resolution"):
+    only_note = result.get("reminder") and result["outcome"] not in ("opt_out", "wrong_number")
+    if only_note:  # the lead keeps the resolution and the follow-up that the team has set for the orientation
+        result["resolution"], result["resolution_reason"] = None, "a reminder leaves it as it is"
+    elif not result.get("resolution"):
         result["resolution"], result["resolution_reason"] = choose(result, models or Models())
     lead, change, done, refused = crm.lead(lead_id), {}, [], []
-    if result["follow_up_at"]:
+    if result["follow_up_at"] and not only_note:
         change["follow_up_at"] = result["follow_up_at"]
     if result["resolution"]:
         change["resolution_name"] = result["resolution"]

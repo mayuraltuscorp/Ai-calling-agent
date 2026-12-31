@@ -17,7 +17,7 @@ MAX_REMARKS = 5000
 def heard(result: dict) -> dict[str, str]:
     """What the call says about the lead. Only what is clear: a wrong budget is worse than an empty one."""
     notes, outcome, values = result.get("notes") or {}, result["outcome"], {}
-    if outcome in ("no_answer", "opt_out", "wrong_number"):
+    if outcome in ("no_answer", "opt_out", "wrong_number") or result.get("reminder"):
         return values
     if outcome == "not_interested":
         values["lead_temperature"] = "Cold"
@@ -38,7 +38,8 @@ def heard(result: dict) -> dict[str, str]:
 
 
 def remark(result: dict, outcome: str) -> str:
-    said = "" if result["outcome"] == "no_answer" else f" {result['summary']}"
+    said = "" if result["outcome"] == "no_answer" or not result["summary"] else f" {result['summary']}"
+    outcome = f"Reminder for {result['reminder']}: {outcome}" if result.get("reminder") else outcome
     return f"{datetime.fromisoformat(result['called_at']):%d %b %Y, %H:%M}, AI call: {outcome}.{said}"
 
 

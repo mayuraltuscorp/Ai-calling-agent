@@ -2,12 +2,14 @@
 
     python main.py --all      call every CRM lead that is waiting, one after another, and update each lead
     python main.py --watch    wait for the CRM: call each lead that is set to "Call now", or whose follow-up time comes
+    python main.py --remind   remind people of the orientation of today or tomorrow. You pick who registered
     python main.py --crm      call only the next CRM lead, then update that lead
     python main.py            call your own phone; the CRM is not used
     python main.py --chat     talk to the agent by typing; no phone, no cost
     python main.py --check    test every service without calling
 
     python main.py --crm --chat    practise the CRM flow by typing: fetch a lead, talk, update that lead
+    python main.py --remind --chat    practise a reminder by typing
 
 Fresh leads come first, then follow-ups that are due. Add --most 5 to --all to stop after five calls, and --lead ID to
 --crm to pick a lead yourself. Who may be called is decided by CALL_ALL_LEADS and LIVE_ALLOWED_NUMBERS in .env.
@@ -21,15 +23,15 @@ import sys
 import time
 from types import SimpleNamespace
 
-from brain.agent import Agent
+from brain.agent import NEXT, Agent
 from config import normalise_phone, settings
 from crm.fetch import CRM, CRMError
 from phone.caller import blocked_numbers
-from workflow import Terminal, by_reference, call, call_all, finish, may_ring, stay_awake, watch
+from workflow import Terminal, by_reference, call, call_all, finish, may_ring, remind, stay_awake, watch
 
 
-def chat(crm: CRM | None = None, lead: dict | None = None) -> None:
-    agent, began = Agent(lead), time.monotonic()
+def chat(crm: CRM | None = None, lead: dict | None = None, reminder: str = "") -> None:
+    agent, began = Agent(lead, remind=reminder), time.monotonic()
     print(f"Type what the caller says. Empty line to stop.\n\nAgent: {agent.opening}")
     while not agent.ended:
         text = input("You:   ").strip()
@@ -59,6 +61,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--watch", action="store_true")
+    parser.add_argument("--remind", action="store_true")
     parser.add_argument("--most", type=int, metavar="CALLS")
     parser.add_argument("--crm", action="store_true")
     parser.add_argument("--lead", metavar="ID")
@@ -75,21 +78,27 @@ def main() -> int:
         parser.error("--all goes only with --most")
     if args.watch and len(sys.argv) > 2:
         parser.error("--watch goes alone")
+    if args.remind and not set(sys.argv[1:]) <= {"--remind", "--chat"}:
+        parser.error("--remind goes alone or with --chat")
     if args.most is not None and (not args.all or args.most < 1):
         parser.error("--most needs --all and a number from 1")
     if args.lead and not args.crm:
         parser.error("--lead needs --crm")
+    if args.chat and args.remind and not NEXT:
+        print("No date of an orientation is in facts.yaml under next_sessions.")
+        return 1
     if args.chat and not args.crm:
-        chat()
+        chat(reminder=min(NEXT, key=NEXT.get) if args.remind else "")
         return 0
     if args.chat and not settings.crm_is_test:
         print("This writes your practice talk onto a lead. Set CRM_IS_TEST=true in .env, only while you use test leads.")
         return 1
     try:
-        if args.all or args.watch:
+        if args.all or args.watch or args.remind:
             desk = Terminal()
             stop_gently(desk)
-            print(f"\n{asyncio.run(watch(CRM(), desk) if args.watch else call_all(CRM(), desk, args.most))}")
+            work = watch(CRM(), desk) if args.watch else remind(CRM(), desk) if args.remind else call_all(CRM(), desk, args.most)
+            print(f"\n{asyncio.run(work)}")
             return 0
         if args.crm:
             crm, phones = CRM(), [normalise_phone(args.to)] if args.to else None if args.chat else may_ring()

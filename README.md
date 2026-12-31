@@ -72,6 +72,8 @@ Open two Command Prompt windows in this folder:
 | Call a lead at the follow-up time set in the CRM | `python main.py --watch` | **Yes**, at that time |
 | Call the next lead that is waiting | `python main.py --crm` | **Yes** |
 | Call every lead that is waiting | `python main.py --all` | **Yes** |
+| Remind people of the orientation of today or tomorrow | `python main.py --remind` | **Yes**, those you pick |
+| Try a reminder by typing | `python main.py --remind --chat` | No |
 | See the figures of today's calls | `python report.py` | No |
 
 Before a phone rings, the program asks you to type `yes`. Press **Ctrl+C once** to stop: a call that is running ends normally and

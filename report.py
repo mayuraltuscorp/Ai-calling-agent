@@ -28,6 +28,7 @@ def report(day: date, calls: list[dict]) -> str:
     title = f"AI assistant, {day:%d %b %Y}"
     if not calls:
         return f"{title}\nNo calls."
+    everyone, calls = calls, [call for call in calls if not call.get("reminder")]  # a reminder is no sales call
     talks = [call for call in calls if call["outcome"] != "no_answer"]
     interested = [call for call in talks if call["interest"] in ("warm", "hot") and call["outcome"] not in REFUSED]
     lines = [title, f"Calls: {len(calls)}", f"Answered: {len(talks)}", f"Interested: {len(interested)}"]
@@ -38,9 +39,11 @@ def report(day: date, calls: list[dict]) -> str:
         lines.append(f"Average talk: {seconds // 60} min {seconds % 60} s")
     if waits := [turn["hear"] + turn["think"] + turn["voice"] for call in talks for turn in call["timings"]]:
         lines.append(f"Time until it replies: {sum(waits) / len(waits):.1f} s on average, {max(waits):.1f} s at most")
-    if questions := list(dict.fromkeys(question for call in talks for question in call["unanswered"])):
+    if reminders := [call["outcome"] for call in everyone if call.get("reminder")]:
+        lines.append(f"Reminders of an orientation: {len(reminders)}, will attend: {reminders.count('attending')}, cannot: {reminders.count('not_attending')}")
+    if questions := list(dict.fromkeys(question for call in everyone for question in call["unanswered"])):
         lines += ["", "Left for the team:", *(f"- {question[1:-1] if question[0] + question[-1] == '()' else question}" for question in questions)]
-    if missing := sum(call.get("in_crm") is False for call in calls):
+    if missing := sum(call.get("in_crm") is False for call in everyone):
         lines += ["", f"Not in the CRM yet: {missing}. They are sent when the next run starts."]
     return "\n".join(lines)
 

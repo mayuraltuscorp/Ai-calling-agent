@@ -13,6 +13,7 @@ Start with the [README](../README.md). This page has everything that you only ne
 - [The order of a call](#the-order-of-a-call)
 - [Agreeing a time and an email address](#agreeing-a-time-and-an-email-address)
 - [Real situations](#real-situations)
+- [Reminders before an orientation](#reminders-before-an-orientation)
 - [What is written to the CRM](#what-is-written-to-the-crm)
 - [Where the finer settings are](#where-the-finer-settings-are)
 - [The AI models](#the-ai-models)
@@ -28,6 +29,8 @@ Run `venv\Scripts\activate` first, in each new window.
 | `python main.py --crm` | Calls the next lead that is waiting, and updates it. `--lead ID` chooses the lead | **Yes** |
 | `python main.py --all` | Calls every lead that is waiting, one after another. `--most 5` stops after five calls | **Yes** |
 | `python main.py --watch` | Waits, and calls a lead when [somebody asks for it in the CRM](api.md#start-from-the-lead-without-a-button) | **Yes**, when asked |
+| `python main.py --remind` | [Reminds people](#reminders-before-an-orientation) of the orientation of today or tomorrow | **Yes**, those you pick |
+| `python main.py --remind --chat` | A reminder by typing | No |
 | `python -m crm.service` | Waits for the CRM's button, see [api.md](api.md) | When the CRM says so |
 | `python main.py --check` | Tests every service | No |
 | `python main.py --chat` | A talk by typing | No |
@@ -105,6 +108,17 @@ After three unanswered calls in a row it sets no more follow-ups, and after two 
 colleague to call. Ending a call with the button sets none. A time that is already agreed is never overwritten.
 
 The sentences are in `LINES` in `brain/agent.py`. The words it listens for are in `brain/rules.py`.
+
+## Reminders before an orientation
+
+`python main.py --remind` works on the day before a PSO or BSSO and on the day itself. The dates are under `next_sessions` in `facts.yaml`.
+
+1. It lists the leads in the stage **Pre PSO** or **Pre BSSO**. Every new lead of an orientation starts in that stage, so it does not
+   say who registered: you type the numbers of those who did, or `all`.
+2. The call is short: the name, the day and the time, and "Will you be able to join?" It answers questions, and sells nothing.
+3. The note on the lead says "Will attend" or "Cannot attend, please offer another date". The resolution and the follow-up stay as they are.
+
+Nobody is reminded twice of the same orientation, except people who did not answer. DND leads and "Not Interested" are left out.
 
 ## What is written to the CRM
 
