@@ -297,6 +297,31 @@ def test_nobody_answered_is_tried_again_three_times():
     assert agreed == {"outcome": "meeting", "follow_up_at": "x"}
 
 
+def test_a_call_that_broke_off_is_tried_again_once():
+    from datetime import datetime
+    from brain.agent import IST
+    from workflow import try_again
+    settings.call_window_start, settings.call_window_end = 10, 19
+    noon, evening = datetime(2026, 12, 29, 12, 0, tzinfo=IST), datetime(2026, 12, 29, 18, 30, tzinfo=IST)
+    for outcome in ("incomplete", "meeting"):  # "meeting" without a time: they agreed to the talk, then the line broke
+        for now, expected in ((noon, "2026-12-29T13:00"), (evening, "2026-12-30T11:00")):
+            result = {**RESULT, "outcome": outcome, "follow_up_at": None}
+            try_again(result, {}, now)
+            assert result["follow_up_at"].startswith(expected) and result["retry"].startswith("The call broke off. Try again on")
+    server = FakeCRM()
+    crm = connect(server)
+    save_call(crm, result, "Not Answered")
+    assert "The call broke off. Try again on 30 Dec at 11:00." in server.notes[0] and "Google Meet" not in server.notes[0] and "To do" not in server.notes[0]
+    lead = crm.remember(crm.lead("aa-1"))
+    assert lead["broke_off"] and lead["tries"] == 0
+    again = {**RESULT, "outcome": "incomplete", "follow_up_at": None}
+    try_again(again, lead, noon)
+    assert again["follow_up_at"] is None and "a colleague should call" in again["retry"]
+    kept = {**RESULT, "outcome": "incomplete", "follow_up_at": None}
+    try_again(kept, {"next_follow_up_at": "2026-12-30T16:00:00+05:30"}, noon)
+    assert kept["follow_up_at"] is None and not kept.get("retry")  # the time that is agreed already stays
+
+
 def test_a_second_try_is_not_an_agreed_meeting(monkeypatch):
     monkeypatch.setattr(settings, "crm_resolutions", "Scheduled, Call Back, Ringing, DND, Junk Lead")
     missed = {**RESULT, "outcome": "no_answer", "transcript": [], "retry": "Try again on 30 Dec at 11:00."}

@@ -98,8 +98,10 @@ If they say no, the agent tries once before the overview (`pitch`) and once afte
 | They want the details on WhatsApp, or no email | Keeps the meeting, and leaves a note for the team |
 | Nobody says anything | Asks once whether they are still there, then ends the call |
 | No answer, or busy without naming a time | Sets a follow-up: three hours later, or the next morning |
+| The call breaks off, or ends before a time for the talk is fixed | Sets a follow-up: one hour later, or the next morning |
 
-After three unanswered calls in a row it sets no more follow-ups. A time that is already agreed is never overwritten.
+After three unanswered calls in a row it sets no more follow-ups, and after two calls in a row that broke off neither: the note then asks a
+colleague to call. Ending a call with the button sets none. A time that is already agreed is never overwritten.
 
 The sentences are in `LINES` in `brain/agent.py`. The words it listens for are in `brain/rules.py`.
 

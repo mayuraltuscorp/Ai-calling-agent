@@ -18,7 +18,7 @@ import httpx
 
 from brain.agent import IST, Agent, ModelError, Models
 from config import CALLS, normalise_phone, settings
-from crm.fetch import CALL_NOW, MAX_TRIES, CRM, CRMError, moment, wished
+from crm.fetch import BROKE_OFF, CALL_NOW, MAX_TRIES, CRM, CRMError, moment, wished
 from crm.update import Refused, send, show, unsent
 from phone.caller import NotCalled, PhoneCall, Plivo, block_number, blocked_numbers, public_address, server, tunnel_program, why_not
 from phone.conversation import sentences
@@ -292,9 +292,13 @@ def send_unsent(crm: CRM) -> set[str]:
     return held
 
 
+HOURS_LATER = {"no_answer": 3, "callback": 3, "incomplete": 1, "meeting": 1}  # by outcome, if no time was agreed
+
+
 def try_again(result: dict, lead: dict, now: datetime) -> None:
-    """Nobody answered, or they were busy and named no time: three hours later, or the next morning."""
-    if result["follow_up_at"] or result["outcome"] not in ("no_answer", "callback"):
+    """Nobody answered, or they were busy and named no time: three hours later. The call broke off: one hour later, but only once.
+    Too late for today: the next morning."""
+    if result["follow_up_at"] or result["outcome"] not in HOURS_LATER:
         return
     if moment(lead.get("next_follow_up_at")) > now:
         return  # a time that is already agreed stays
@@ -302,11 +306,15 @@ def try_again(result: dict, lead: dict, now: datetime) -> None:
     if result["outcome"] == "no_answer" and tries + 1 >= MAX_TRIES:
         result["retry"] = f"Nobody answered {tries + 1} times: no more automatic tries."
         return
-    later = (now + timedelta(hours=3)).replace(second=0, microsecond=0)
+    why = f"{BROKE_OFF} " if result["outcome"] in ("incomplete", "meeting") else ""
+    if why and lead.get("broke_off"):
+        result["retry"] = f"{why}It is the second time in a row, so a colleague should call."
+        return
+    later = (now + timedelta(hours=HOURS_LATER[result["outcome"]])).replace(second=0, microsecond=0)
     if not settings.call_window_start <= later.hour < settings.call_window_end or later.date() != now.date():
         later = (now + timedelta(days=1)).replace(hour=min(settings.call_window_start + 1, 23), minute=0, second=0, microsecond=0)
     result["follow_up_at"] = later.isoformat()
-    result["retry"] = f"Try again on {later:%d %b at %H:%M}."
+    result["retry"] = f"{why}Try again on {later:%d %b at %H:%M}."
 
 
 def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall, practice: bool = False, started_by: str = "") -> dict:
@@ -319,7 +327,8 @@ def finish(phone: str, crm: CRM | None, agent: Agent, phone_call: PhoneCall, pra
     result = {"call_id": f"call-{now:%Y%m%d-%H%M%S}", "called_at": now.isoformat(timespec="seconds"),
               **({"started_by": started_by} if started_by else {}), **({"practice": True} if practice else {}), **agent.result(), "seconds": phone_call.seconds, "timings": phone_call.timings}
     if crm:
-        try_again(result, agent.lead, now)
+        if not phone_call.ended_here:  # who ends a call on purpose decides about the next one
+            try_again(result, agent.lead, now)
         result["in_crm"] = False
     CALLS.mkdir(exist_ok=True)
     file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

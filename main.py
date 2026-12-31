@@ -40,7 +40,7 @@ def chat(crm: CRM | None = None, lead: dict | None = None) -> None:
         print(f"Agent: {answer}   ({time.monotonic() - start:.1f}s, {agent.models.last or 'rules'})")
     if crm:
         if input(f"\nWrite this practice talk to the CRM lead {lead['name'] or lead['id']}? Type yes: ").strip().lower() == "yes":
-            finish("", crm, agent, SimpleNamespace(seconds=time.monotonic() - began, timings=[]), practice=True)
+            finish("", crm, agent, SimpleNamespace(seconds=time.monotonic() - began, timings=[], ended_here=not agent.ended), practice=True)
         return
     result = agent.result()
     print(f"\nOutcome: {result['outcome']}, interest: {result['interest']}\n{result['summary']}")

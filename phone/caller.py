@@ -114,6 +114,7 @@ class PhoneCall:
         self.agent, self.speech, self.plivo = agent, speech, plivo
         self.secret = secrets.token_urlsafe(24)
         self.done, self.streaming = asyncio.Event(), False
+        self.ended_here = False  # somebody pressed the button to end the call
         self.answered_at: float | None = None
         self.line: str | None = None  # Plivo's id of the call, once somebody answered
         self.seconds = 0.0
@@ -177,6 +178,7 @@ class PhoneCall:
     async def end(self) -> None:
         """Hangs up from our side. The conversation then ends as if the caller had hung up."""
         if self.line and not self.done.is_set():
+            self.ended_here = True
             await self.plivo.hang_up(self.line)
 
     async def run(self, phone: str, base_url: str) -> None:

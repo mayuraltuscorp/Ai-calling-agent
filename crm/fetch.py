@@ -21,6 +21,7 @@ PAGE = 100  # the API's maximum
 DO_NOT_CALL = "DO NOT CALL"
 CALL_MARK = "[ref call-"  # in every note this agent writes
 MAX_TRIES = 3  # calls without an answer, then the lead is left to a person
+BROKE_OFF = "The call broke off."  # in the note of such a call
 CALL_NOW = ("fresh", "due")
 WISH = "Call now"  # what a person sets in the "AI Call" field of a lead to have it called
 LEFT_OUT = {"blocked": "do not call", "later": "follow-up is later", "handled": "handled already",
@@ -83,10 +84,11 @@ class CRM:
         return self.ask("GET", f"{path(lead_id)}/notes").get("activities") or []
 
     def remember(self, lead: dict) -> dict:
-        """The lead with how often nobody answered since the last talk, from this agent's own notes."""
+        """The lead with how often nobody answered since the last talk, and whether that talk broke off, from this agent's own notes."""
         ours = sorted((a for a in self.activities(lead["id"]) if CALL_MARK in (a.get("note") or "")),
                       key=lambda a: moment(a.get("created_at")), reverse=True)
-        return {**lead, "tries": next((i for i, a in enumerate(ours) if "call: Not answered" not in a["note"]), len(ours))}
+        return {**lead, "tries": next((i for i, a in enumerate(ours) if "call: Not answered" not in a["note"]), len(ours)),
+                "broke_off": bool(ours) and BROKE_OFF in ours[0]["note"]}
 
     def standing(self, lead: dict) -> str:
         """One of CALL_NOW or LEFT_OUT. Needs a lead from lead(), which has the resolution."""

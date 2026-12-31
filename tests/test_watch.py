@@ -30,7 +30,7 @@ class FieldCRM(FakeCRM):
     def __call__(self, request):
         lead_id = request.url.path.split("/")[-1]
         fields = request.method == "PATCH" and json.loads(request.content).get("custom_data")
-        if fields:
+        if fields and FIELD in fields:
             self.shown.append((lead_id[-1], fields[FIELD]))
             if not self.deaf:
                 next(x for x in self.leads if x["id"] == lead_id)["custom_data"].update(fields)

@@ -1,6 +1,7 @@
 """The whole command with fakes: ask, call, save the result, update the CRM."""
 import asyncio
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -9,7 +10,7 @@ import workflow
 from phone.caller import blocked_numbers
 from crm.fetch import CRM
 from test_call import ME, FakeSpeech
-from test_crm import FakeCRM, models
+from test_crm import FakeCRM, connect, models
 
 
 class Line:
@@ -59,3 +60,15 @@ def test_a_stop_request_is_saved_blocked_and_sent_to_the_crm(run):
 def test_the_result_is_kept_when_the_crm_fails(run, capsys):
     code, _, saved = run("yes", "don't call me again", CRM(httpx.MockTransport(FakeCRM(error=500))))
     assert code == 0 and saved and "python -m crm.update" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("ended_here", [True, False])
+def test_only_a_call_that_broke_off_by_itself_gets_a_new_time(monkeypatch, tmp_path, make_agent, ended_here):
+    server = FakeCRM()
+    monkeypatch.setattr(workflow, "CALLS", tmp_path)
+    agent = make_agent(lead={"id": "aa-1", "name": "Rahul"})
+    agent.reply("yes")
+    agent.models = models("Not Answered")
+    result = workflow.finish(ME, connect(server), agent, SimpleNamespace(seconds=20, timings=[], ended_here=ended_here))
+    assert result["outcome"] == "incomplete" and bool(result["follow_up_at"]) == ("follow_up_at" in server.changes[0]) == (not ended_here)
+    assert ("The call broke off." in server.notes[0]) == (not ended_here)
