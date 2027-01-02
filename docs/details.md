@@ -39,7 +39,8 @@ Run `venv\Scripts\activate` first, in each new window.
 | `python report.py 2026-12-30` | The figures of that day. Without a date: today | No |
 | `python -m crm.fetch` | Lists the newest leads. Changes nothing | No |
 | `python -m crm.update calls\<file>.json` | Sends a saved result to the CRM again. The note is never added twice | No |
-| `python -m pytest` | Runs the tests | No |
+| `python -m pytest` | Runs the tests, with a pretend AI | No |
+| `python check_talks.py` | Four talks with the real AI by text, and what went wrong in them. `reminder` after it does only that one | No |
 
 `--to NUMBER` chooses the phone if `LIVE_ALLOWED_NUMBERS` holds more than one. `--all` shows who will be called and asks once for all.
 

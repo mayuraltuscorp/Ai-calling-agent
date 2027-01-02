@@ -132,7 +132,11 @@ tests/                Checks that need no phone, internet or CRM
 | What it says and asks | `LINES` and `PROMPT` in `brain/agent.py` |
 | Its voice | `PLIVO_VOICE_ID` in `.env` |
 
-After a change, try it with `python main.py --chat` and run the tests with `python -m pytest`.
+After a change, run these two. No phone rings:
+
+- `python -m pytest` tests the program with a pretend AI. GitHub does the same on Linux at every push.
+- `python check_talks.py` holds four short talks with the real AI and says what went wrong. It takes about 4 minutes and about 30 of
+  the day's 300 free AI requests.
 
 Something does not work? See [If something goes wrong](docs/details.md#if-something-goes-wrong).
 
