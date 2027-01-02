@@ -247,6 +247,7 @@ def only_hesitation(text: str) -> bool:
 
 
 _PRICE = re.compile(r"\b(pric\w*|costs?|fees?|charges?)\b|शुल्क|फीस|फ़ीस|कीमत|क़ीमत|प्राइस", re.I)
+_MONEY = re.compile(r"(कितन[ेाी]|kitn[eai]) (पैसे|पैसा|खर्चा?|रुपये|रुपए|paise|paisa|kharcha?|rupaye) (लग|आ|हो|दे|lag|aa|ho|de)", re.I)  # "कितने पैसे लगेंगे?"
 _TERMS = re.compile(r"discount|refund|guarantee|instal|emi\b|free|less|reduce|orientation|include|worth|too (?:high|much)|expensive|कम|महंग|वापस|किस्त|डिस्काउंट|फ्री", re.I)
 
 
@@ -264,7 +265,7 @@ def names_the_program(text: str) -> bool:
 
 
 def asks_the_price(text: str) -> bool:
-    return bool(_PRICE.search(text)) and not _TERMS.search(text) and len(text.split()) <= 14
+    return bool(_PRICE.search(text) or _MONEY.search(text)) and not _TERMS.search(text) and len(text.split()) <= 14
 
 
 def asks_the_orientation_price(text: str) -> bool:
@@ -330,6 +331,26 @@ def will_come(text: str) -> bool | None:
     return True if says_yes(text) or re.search(
         r"\b(will|i'll|we'll|i'm|i am|we are) (\w+ )?(be there|com(e|ing)|join(ing)?|attend(ing)?)\b|\b(definitely|of course)\b|आऊँगा|आऊंगा|आऊँगी|आऊंगी|आएँगे|आएंगे"
         r"|(join|attend) कर(ूँ|ूं|ें|े)ग|ज़रूर|जरूर|पक्का", text, re.I) else None
+
+
+def permits(line: str) -> bool:
+    """A line that allows somebody something at the orientation."""
+    return bool(re.search(r"\b(can|may|could|allowed to|welcome to|free to)\b.{0,30}\b(join|bring|attend|come|accompany)\b|\b(is|are) (also )?(welcome|allowed)\b"
+                          r"|(ला|आ|(join|attend) कर|लेकर आ) सकत|allowed है", line, re.I))
+
+
+def founder_leads(line: str) -> bool:
+    """A line in which CA Manan Vasa takes the session in person, and not his team."""
+    return bool(re.search(r"(manan vasa|मनन वासा|मनन वसा)(?!\s*('s|’s|की) (team|टीम))", line, re.I) and re.search(
+        r"\b(leads?|led|hosts?|hosted|takes?|conducts?|conducted|runs?|present)\b|लेंगे|करेंगे|कराएँगे|कराएंगे", line, re.I))
+
+
+def comes_and_asks(text: str) -> bool | None:
+    """The same answer inside a question: "yes I will come, how long is it?" None: they only ask, so nobody knows yet whether they come."""
+    if re.search(r"\b(i|we) (can't|cannot|can not|won't|will not|am not|are not)\b|नहीं.{0,6}(आ|join|attend)", text, re.I):
+        return False
+    return True if re.match(r"\W*(?:\[unclear\]\W*)?(और |and )?(yes|yeah|yep|sure|ok|okay|हाँ|हां|जी)(?!\w)(?! but)", text, re.I) or re.search(
+        r"\b(i|we)('ll| will|'m| am|'re| are) (\w+ )?(be there|com(e|ing)|join(ing)?|attend(ing)?)\b|आऊँगा|आऊंगा|आऊँगी|आऊंगी|आएँगे|आएंगे", text, re.I) else None
 
 
 def asks_where(text: str) -> str:
@@ -548,7 +569,7 @@ def not_by_email(text: str) -> bool:
 def rather_a_call(text: str) -> bool:
     """"Just call me", when we asked for their email address. "Don't call me" was understood before this."""
     return len(text.split()) <= 10 and not re.search(r"mail|मेल|@", text, re.I) and "?" not in text and bool(re.search(
-        r"\b(call|phone|ring) me\b|\bgive me a call\b|(मुझे|मुझको|हमें|mujhe).{0,12}\b(call|phone|कॉल|फोन|फ़ोन).{0,4}(कर|kar)", text, re.I))
+        r"\b(call|phone|ring) me\b|\bgive me a call\b|(मुझे|मुझको|हमें|mujhe).{0,25}\b(call|phone|कॉल|फोन|फ़ोन).{0,4}(कर|kar)", text, re.I))
 
 
 def asks_where_the_number_is_from(text: str) -> bool:
@@ -619,11 +640,12 @@ _TOPICS = {name: re.compile(words, re.I) for name, words in {  # written without
                  r"|(challenge|problem|दिक्कत|समस्या|परेशानी|चुनौती|चैलेंज|प्रॉब्लम)\w*.{0,15}(क्या|कौन)",
     "business": r"\bwhat (kind|type|sort|line) of (business|company|work)|\bwhat (does|do|is) (your|the) (business|company)\b|\bwhat business\b"
                 r"|(business|company|बिजनेस|व्यवसाय|कंपनी) (क्या|किस)|(क्या|किस|कौन सा) (business|बिजनेस|व्यवसाय|काम) (है|कर)",
+    "software": r"\b(which|what)\b.{0,30}\b(softwares?|tools?|apps?|automations?)\b|(कौन|क्या|किस).{0,20}(software|tools?\b|सॉफ्टवेयर|सॉफ़्टवेयर|टूल)",
     "time": r"\b(what|which) (day|time)\b|\bwhen (would|should|can|could|shall|is)\b|(कौन ?सा|किस) (दिन|समय|time)|कितने बजे|(?<!\w)कब(?!\w)"}.items()}
 
 
 def topic(question: str) -> str | None:
-    """What a question of ours is about, in whichever words: "challenge", "business" or "time"."""
+    """What a question of ours is about, in whichever words: "challenge", "business", "software" or "time"."""
     question = unicodedata.normalize("NFC", question).replace("\u093c", "")
     return next((name for name, words in _TOPICS.items() if "?" in question and words.search(question)), None)
 

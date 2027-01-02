@@ -344,7 +344,7 @@ class Agent:
         if self.remind and self.person not in ("ask", "again", "away") and rules.asks_where(text):  # asked in every reminder, so it is not left to a model
             hindi = self._in_hindi(text)
             link = rules.asks_where(text) == "link"
-            said_yes = re.match(r"\W*(और |and )?(yes|yeah|yep|sure|ok|okay|हाँ|हां|जी)\b(?! but)", text.replace("[unclear]", ""), re.I) and any(ask in self._last_line() for ask in LINES["remind_ask"])
+            said_yes = rules.comes_and_asks(text) and any(ask in self._last_line() for ask in LINES["remind_ask"])
             return {"action": "remind_yes" if said_yes else "continue", "say": "", "unanswered": "(please check that they have the joining link)" if link else "",
                     "own": f"{KNOWLEDGE['spoken_where'][self.remind][hindi]}{' ' + LINES['remind_link'][hindi] if link else ''}"}
         # "What does it cost?" means the orientation we just presented. Asked again, they mean the program.
@@ -649,11 +649,12 @@ class Agent:
             return self._agent_says(f"{say} " + re.sub("^[^.\u0964]+[.\u0964] ", "", self._line("later")) if say else self._line("later"))
         if self.overviewed and not (self.offered or self.when):
             self.questions += rules.is_question(text)
-            say, ask = (" ".join(s for s in SENTENCES.split(part) if not ("?" in s and MORE.search(s))) for part in (say, ask))
+            tools = self._enough("software")  # asked twice already, so not once more in other words
+            say, ask = (" ".join(s for s in SENTENCES.split(part) if not ("?" in s and (MORE.search(s) or tools and rules.topic(s) == "software"))) for part in (say, ask))
             if action == "continue" and self.interest != "cold" and (self.questions >= 2 or SOFTWARE.search(self._last_line())):
                 action = "offer"  # two questions about the programs show interest, and so does telling us what they use
             elif action == "continue" and "?" not in say + ask:
-                name = "software" if self.program == "bss_" and "software" not in self.notes and not self._asked_before(self._line("software")) else "useful"
+                name = "software" if self.program == "bss_" and "software" not in self.notes and not (tools or self._asked_before(self._line("software"))) else "useful"
                 ask = "" if self._asked_before(self._line(name)) else self._line(name)
         if action in ("continue", "overview") and not (self.offered or self.when) and TALK.search(f"{say} {ask}"):
             say, ask = without(TALK, say), without(TALK, ask)
@@ -770,6 +771,8 @@ class Agent:
         say = self._safe(rules.without_filler(rules.polish(plan["say"].strip())), "say", facts, f"{when:%d %H %I %M}")
         say = plan.get("own") or " ".join(s for s in SENTENCES.split(without(SEND, without(BOOKED, without(TALK, say)))) if "?" not in s)
         comes = {"remind_yes": "attending", "meeting": "attending", "remind_no": "not_attending", "not_interested": "not_attending"}.get(action)
+        if comes and action in ("meeting", "not_interested") and rules.is_question(text):  # a model took "who will take the session?" for a yes
+            comes = {True: "attending", False: "not_attending"}.get(rules.comes_and_asks(text))
         if comes and comes != self.outcome:
             self.outcome = comes
             return self._agent_says(f"{say if rules.is_question(text) or plan.get("own") else ''} {self._line('remind_yes' if comes == 'attending' else 'remind_no')}")
@@ -789,7 +792,8 @@ class Agent:
         online = " The talk is online, on Google Meet: never offer to meet in person."
         if self.remind and not self.when and not self._is_away(text):
             return (f"this call is only a reminder of the {PROGRAMS[self.remind][0]} on {self._spoken(NEXT[self.remind], False)}. They have registered for it already: never "
-                    "tell them to register, apply or book. Sell nothing, and do not ask "
+                    "tell them to register, apply or book. Whether somebody else may come along, and anything else that FACTS do not say, goes into "
+                    "\"unanswered\". Who leads the session: exactly as in FACTS. Sell nothing, and do not ask "
                     'about their business. Answer what they ask from FACTS, and leave "ask" empty. They will come: action "meeting". They cannot '
                     'come: "not_interested". They ask nothing more: "goodbye".')
         if self.when:
@@ -1017,6 +1021,10 @@ class Agent:
         """Google Meet is for the talk with Mitul or Rohan, not for an orientation. And who gets a reminder has registered already."""
         if self.remind and rules.tells_to_register(sentence):
             return "registering, in a reminder"
+        if self.remind and rules.permits(sentence) and not re.search(r"zoom|goregaon|online|\blink\b", sentence, re.I):
+            return "a permission that no fact gives"  # "yes, your partner can join as well"
+        if self.remind and "hosted by CA Manan Vasa" not in FACTS[f"{self.remind}orientation"] and rules.founder_leads(sentence):
+            return "who leads the session"
         if re.search(r"google meet", sentence, re.I) and (self.remind or re.search(rules.ORIENTATION + r"|\bsession\b", sentence, re.I)
                                                           and not re.search(r"mitul|rohan|मितुल|रोहन|15|\btalk\b|\bcall\b|बात", sentence, re.I)):
             return "Google Meet for an orientation"

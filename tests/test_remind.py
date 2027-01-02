@@ -168,6 +168,37 @@ def test_the_answer_can_come_with_a_question():
     assert agent.reply("where is the link?").strip() and agent.outcome == "attending"  # said once, not twice
 
 
+@pytest.mark.parametrize("question, model, outcome", [
+    ("who will take the session?", "meeting", "incomplete"), ("will you be there?", "meeting", "incomplete"), ("what will I learn when I join?", "meeting", "incomplete"),
+    ("can I bring my partner?", "not_interested", "incomplete"), ("session कौन लेगा?", "meeting", "incomplete"),
+    ("yes, how long is it?", "meeting", "attending"), ("I will come, how long is it?", "continue", "incomplete"), ("हाँ आऊँगा, कितनी देर का है?", "meeting", "attending"),
+    ("I can't come, is there another date?", "not_interested", "not_attending"), ("मैं नहीं आ पाऊँगा, अगली date कब है?", "not_interested", "not_attending")])
+def test_a_question_is_not_taken_for_a_yes(question, model, outcome):
+    """A model with the real AI, 2 Jan 2027: "who will take the session?" became "Will attend"."""
+    agent = talk(plan(action=model, say="It is a live session of 3 hours.", facts=["bss_orientation"]))
+    agent.reply("yes")
+    said = agent.reply(question)
+    assert agent.outcome == outcome and (LINES["remind_ask"][agent.hindi] in said) == (outcome == "incomplete")
+
+
+@pytest.mark.parametrize("question, invented", [
+    ("can I bring my business partner?", "Yes, your business partner can join the orientation as well."), ("can my wife come too?", "Of course, she is welcome."),
+    ("क्या मैं अपने partner को ला सकता हूँ?", "हाँ, आप partner को भी ला सकते हैं।"), ("who will take the session?", "CA Manan Vasa and his team will lead the session live.")])
+def test_what_no_fact_says_is_left_to_a_colleague(question, invented):
+    """Said by the real AI on 2 Jan 2027."""
+    agent = talk(plan(say=invented, facts=["bss_orientation"]))
+    agent.reply("yes")
+    said = agent.reply(question)
+    assert invented not in said and said == f"{LINES['colleague'][agent.hindi]} {LINES['remind_ask'][agent.hindi]}" and question in agent.result()["summary"]
+
+
+@pytest.mark.parametrize("right", ["It is a live session with CA Manan Vasa's team.", "You can join online with the link from the email.", "The session takes 3 hours."])
+def test_what_the_facts_say_is_still_said(right):
+    agent = talk(plan(say=right, facts=["bss_orientation"]))
+    agent.reply("yes")
+    assert agent.reply("what is it about?").startswith(right)
+
+
 def test_a_stop_request_and_a_wrong_person_count_here_too():
     agent = talk()
     agent.reply("don't call me again")

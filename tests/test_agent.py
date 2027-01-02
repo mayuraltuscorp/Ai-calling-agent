@@ -1323,3 +1323,23 @@ def test_who_names_the_time_step_by_step_is_asked_until_it_is_complete(make_agen
     agent.overviewed = agent.offered = True
     words = ("yes sure we can do that", "questions to ask to you", "I would be available in the evening time", "5 o clock I would prefer it", "well let me think", "the day would be Wednesday")
     assert all("?" in agent.reply(text) for text in words) and not agent.later and agent.outcome == "meeting"
+
+
+def test_the_price_and_a_call_on_this_number_are_understood_in_hindi(make_agent):
+    for text in ("कितने पैसे लगेंगे?", "इसमें कितना खर्चा आएगा", "kitne paise lagenge"):
+        assert rules.asks_the_price(text)
+    assert not rules.asks_the_price("हर महीने कितने पैसे डूब जाते हैं") and not rules.asks_the_price("how much time will it take?")
+    assert rules.rather_a_call("आप मुझे इसी number पर call कर लीजिए") and not rules.rather_a_call("मुझे details mail कर दीजिए, फिर call कीजिए")
+    agent = make_agent(plan(action="callback", say="मैं इसी number पर कल call कर दूँगी।"))
+    agent.overviewed = agent.offered = agent.hindi = True
+    agent.when, agent.outcome, agent.asking = datetime.now(IST) + timedelta(days=2), "meeting", "email"
+    said = agent.reply("आप मुझे इसी number पर call कर लीजिए")
+    assert "इसी number पर call करेंगे" in said and agent.outcome == "meeting"
+
+
+def test_the_software_is_asked_twice_at_most(make_agent):
+    asks = ["Which software or tools do you use every day?", "What tools do you use for the daily work?", "Which software or automation do you use right now?"]
+    agent = make_agent(*(plan(say="That takes a lot of time.", ask=ask) for ask in asks), plan(say="It is a live session of 3 hours.", ask="Which apps do you use?", facts=["bss_orientation"]))
+    agent.reply("yes, tell me"), agent.reply("we make garments"), agent.reply("the staff waits for me"), agent.reply("what happens in it?")
+    asked = [t["text"] for t in agent.transcript if t["speaker"] == "agent" and rules.topic(t["text"]) == "software"]
+    assert len(asked) <= 2
