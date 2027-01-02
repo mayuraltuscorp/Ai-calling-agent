@@ -775,7 +775,7 @@ class Agent:
             comes = {True: "attending", False: "not_attending"}.get(rules.comes_and_asks(text))
         if comes and comes != self.outcome:
             self.outcome = comes
-            return self._agent_says(f"{say if rules.is_question(text) or plan.get("own") else ''} {self._line('remind_yes' if comes == 'attending' else 'remind_no')}")
+            return self._agent_says(f"{say if rules.is_question(text) or plan.get('own') else ''} {self._line('remind_yes' if comes == 'attending' else 'remind_no')}")
         if action == "callback":  # busy, and they have heard what it is about
             self.ended, self.outcome = True, "completed" if self.outcome == "incomplete" else self.outcome
             return self.line("goodbye")
