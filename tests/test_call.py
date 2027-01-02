@@ -2,6 +2,7 @@
 import asyncio
 import json
 import math
+import threading
 import time
 from array import array
 from datetime import datetime
@@ -321,8 +322,10 @@ def talk(agent, words, during_thought=None):
             loop = asyncio.get_running_loop()
 
             def slow(text, *args, **kwargs):
-                if waiting:
-                    loop.call_soon_threadsafe(speech.on_text, waiting.pop())
+                if waiting:  # the pretend AI answers at once, so wait until the words have really arrived
+                    arrived = threading.Event()
+                    loop.call_soon_threadsafe(lambda words=waiting.pop(): (speech.on_text(words), arrived.set()))
+                    arrived.wait(5)
                 return think(text, *args, **kwargs)
             agent.think = slow
         await conversation.run()
